@@ -36,3 +36,20 @@ export function joinLabel(year: number | null, month: number | null): string | n
 export function cityLabel(city: { name: string; countryName: string; region?: string }): string {
   return city.region ? `${city.name}, ${city.region}, ${city.countryName}` : `${city.name}, ${city.countryName}`;
 }
+
+/** Levenshtein distance, giving up once it exceeds `max`. */
+export function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      best = Math.min(best, current[j]);
+    }
+    if (best > max) return max + 1;
+    previous = current;
+  }
+  return previous[b.length];
+}
