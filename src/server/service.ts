@@ -1,5 +1,6 @@
 import "server-only";
 import { randomInt } from "node:crypto";
+import { cache } from "react";
 import { getCityById, resolveCity } from "@/lib/cities";
 import {
   APP_NAME,
@@ -99,8 +100,11 @@ export interface SelfDetailsView {
   changesLeft: number;
 }
 
+/** One read of your own card per page render (Settings shows it in two sections). Read-only views only. */
+const readMine = cache((userId: string) => getRepo().getSubmissionByUser(userId));
+
 export async function getSelfDetailsView(userId: string): Promise<SelfDetailsView | null> {
-  const mine = await getRepo().getSubmissionByUser(userId);
+  const mine = await readMine(userId);
   if (!mine) return null;
   // The database keeps the city without its region; the dataset has it.
   const city = getCityById(mine.self.city.id) ?? mine.self.city;
@@ -170,7 +174,7 @@ export interface ContactsView {
 
 export async function getContactsView(userId: string): Promise<ContactsView | null> {
   const repo = getRepo();
-  const mine = await repo.getSubmissionByUser(userId);
+  const mine = await readMine(userId);
   if (!mine) return null;
   return { contacts: await repo.getContacts(userId), note: mine.contactNote };
 }
@@ -253,7 +257,7 @@ async function candidatesFor(subject: Submission): Promise<Submission[]> {
 // load each one is another query against a small database. These limits are
 // per server instance (a few instances run at once), which is plenty.
 const EXPIRY_CHECK_EVERY_MS = 60_000;
-const RECHECK_TWIN_EVERY_MS = 2 * 60_000;
+const RECHECK_TWIN_EVERY_MS = 10 * 60_000;
 let lastExpiryCheck = 0;
 const lastTwinCheck = new Map<string, number>();
 
@@ -270,7 +274,7 @@ async function expireOverdueMatchesNow(): Promise<void> {
 }
 
 /**
- * A status visit looks for the twin again, at most every couple of minutes per
+ * A status visit looks for the twin again, at most every ten minutes per
  * person. A twin who signs up is matched by their own sign-up straight away,
  * so this only catches stragglers; refreshing the page shouldn't query again.
  */
