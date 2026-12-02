@@ -21,7 +21,9 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  await supabase.auth.getUser();
+  // getClaims refreshes an expired session (writing the new cookies above) and
+  // otherwise verifies the JWT locally, so most requests never reach Supabase Auth.
+  await supabase.auth.getClaims();
   return response;
 }
 

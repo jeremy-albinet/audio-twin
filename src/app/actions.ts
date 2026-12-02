@@ -9,10 +9,13 @@ import { submissionSchema } from "@/lib/validation";
 import { DEMO_COOKIE, DEMO_USERS, requireUser, safeNext } from "@/server/auth";
 import * as service from "@/server/service";
 
+// Actions change data, so they ask the Auth server rather than trust the token alone.
+const STRICT = { strict: true };
+
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
 export async function submitTwinAction(payload: unknown): Promise<ActionResult> {
-  const user = await requireUser("/find");
+  const user = await requireUser("/find", STRICT);
   const parsed = submissionSchema.safeParse(payload);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Some details are missing." };
@@ -30,31 +33,31 @@ function matchIdFrom(formData: FormData): string {
 }
 
 export async function acceptMatchAction(formData: FormData): Promise<void> {
-  const user = await requireUser("/status");
+  const user = await requireUser("/status", STRICT);
   await service.acceptMatch(user.id, matchIdFrom(formData));
   refresh();
 }
 
 export async function declineMatchAction(formData: FormData): Promise<void> {
-  const user = await requireUser("/status");
+  const user = await requireUser("/status", STRICT);
   await service.declineMatch(user.id, matchIdFrom(formData));
   refresh();
 }
 
 export async function reportMatchAction(formData: FormData): Promise<void> {
-  const user = await requireUser("/status");
+  const user = await requireUser("/status", STRICT);
   const reason = String(formData.get("reason") ?? "").trim() || "Not my twin";
   await service.reportMatch(user.id, matchIdFrom(formData), reason);
   refresh();
 }
 
 export async function feedbackAction(formData: FormData): Promise<void> {
-  const user = await requireUser("/status");
+  const user = await requireUser("/status", STRICT);
   await service.giveFeedback(user.id, matchIdFrom(formData), formData.get("wasTwin") === "yes");
 }
 
 export async function deleteMyDataAction(): Promise<void> {
-  const user = await requireUser("/settings");
+  const user = await requireUser("/settings", STRICT);
   await service.deleteUserData(user.id);
   await signOutAction();
 }
@@ -79,7 +82,7 @@ export async function demoSignInAction(formData: FormData): Promise<void> {
 
 export async function simulateTwinAction(): Promise<void> {
   if (!isDemoMode()) return;
-  const user = await requireUser("/status");
+  const user = await requireUser("/status", STRICT);
   await service.simulateTwin(user.id);
   refresh();
 }
