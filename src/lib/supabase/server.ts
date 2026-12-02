@@ -35,5 +35,19 @@ export async function createSupabaseServerClient() {
 export function createSupabaseAdminClient() {
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
     auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: fetchWithTimeout },
   });
+}
+
+/**
+ * When the database is overloaded a query can hang for minutes, holding the
+ * page (and a server slot) the whole time. Give up after 30 s instead, so the
+ * person sees the "we're busy" page and nothing piles up behind it.
+ */
+const QUERY_TIMEOUT_MS = 30_000;
+
+function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const timeout = AbortSignal.timeout(QUERY_TIMEOUT_MS);
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  return fetch(input, { ...init, signal });
 }

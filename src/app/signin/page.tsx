@@ -49,7 +49,11 @@ async function SignInOptions({ searchParams }: { searchParams: PageProps<"/signi
 
   return (
     <div className="flex w-full flex-col gap-3">
-      {failed && <p className="text-sm text-coral">Sign-in didn&rsquo;t work. Please try again.</p>}
+      {failed && (
+        <p className="text-sm text-coral">
+          Sign-in didn&rsquo;t go through. We&rsquo;re very busy right now: wait a minute, then try once more.
+        </p>
+      )}
       <GoogleButton next={next} />
     </div>
   );
