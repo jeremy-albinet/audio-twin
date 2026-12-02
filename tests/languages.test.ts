@@ -56,6 +56,26 @@ pil ascoltato. Avete riprodotto Ultima
 Corsa di Lune,Rosse. piu di 13
 volte. Vite parallele.`;
 
+// Turkish in-app story, as the Turkish OCR model reads it. "Öğleden sonra"
+// wraps, so "sonra" lands on its own line under the join date.
+const TURKISH_LOCATION = `19:19 M6M Z all
+Ses ikizinin yaklaşık konumu:
+İzmir, Türkiye
+Yaş Burcu
+22 Balık
+Dinlediği zaman Spotify'a katılma tarihi
+Öğleden Nisan 2019
+sonra
+Sonraki
+Bu hikayeyi paylaş`;
+
+const TURKISH_CONNECTION = `Ortak noktalarınız
+| ESR
+İkiniz de tek ritim bile kaçırmadan Gece Kuşu ile Mavi Duvar arasında geçiş
+yapıyorsunuz. İkinizin de en çok dinlediği tür
+Indie Pop. İkinizin en çok dinlediği 18 sanatçı aynı.
+Tüyler diken diken.`;
+
 const EMPTY_CARD: Omit<TwinCard, "city" | "age" | "sign"> = {
   listenTime: null,
   joinYear: null,
@@ -151,6 +171,54 @@ Tarde marzo 2016`;
       joinYear: 2016,
       joinMonth: 3,
       lang: null,
+    });
+  });
+
+  it("reads Turkish cards from the Turkish OCR model", () => {
+    expect(detectCardKind(TURKISH_LOCATION)).toBe("location");
+    expect(detectCardKind(TURKISH_CONNECTION)).toBe("connection");
+    expect(parseTwinCardText(`${TURKISH_LOCATION}\n${TURKISH_CONNECTION}`)).toEqual({
+      locationText: "İzmir, Türkiye",
+      age: 22,
+      sign: "pisces",
+      listenTime: "afternoon",
+      joinYear: 2019,
+      joinMonth: 4,
+      artistA: "Gece Kuşu",
+      artistB: "Mavi Duvar",
+      genre: "Indie Pop",
+      listeningAgeDecade: null,
+      sharedArtistCount: 18,
+      songTitle: null,
+      songArtist: null,
+      songPlays: null,
+      lang: "tr",
+    });
+  });
+
+  it("reads Turkish cards through the English OCR model (accents lost, ç read as g)", () => {
+    const plain = `Ses ikizinin yaklasik konumu:
+Izmir, Turkiye
+Yas Burcu
+22 Balik
+Dinledigi zaman Spotify'a katilma tarihi
+Ogleden Nisan 2019
+sonra
+Ortak noktalarimiz
+ikiniz de tek ritim bile kagirmadan Gece Kusu ile Mavi Duvar arasinda gegis
+yapiyorsunuz. lkinizin de en cok dinledigi tir
+Indie Pop. Ikinizin en cok dinledigi 18 sanatci ayn.`;
+    expect(parseTwinCardText(plain)).toMatchObject({
+      age: 22,
+      sign: "pisces",
+      listenTime: "afternoon",
+      joinYear: 2019,
+      joinMonth: 4,
+      artistA: "Gece Kusu",
+      artistB: "Mavi Duvar",
+      genre: "Indie Pop",
+      sharedArtistCount: 18,
+      lang: "tr",
     });
   });
 

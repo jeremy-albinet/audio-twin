@@ -50,12 +50,12 @@ Open http://localhost:3000. With no Supabase keys the app runs in **demo mode**:
 npm test
 ```
 
-Covers the parser (both card layouts, Italian, unknown languages), matching, contacts, cities and full service flows
+Covers the parser (both card layouts, Italian, Turkish, unknown languages), matching, contacts, cities and full service flows
 (auto-reveal, accept, decline, delete). Two real-screenshot OCR suites run only when their images and an
 `expected.json` (what each card says) are present. Both folders are gitignored because the screenshots are personal:
 
 - `tests/fixtures/` (`twin-location.webp`, `twin-connection.webp`, `expected.json`)
-- `examples/` (`a1.png` … `j2.png` plus `expected.json`: pairs keyed by letter, e.g. `{ "a": { "lang", "country", "card" } }`)
+- `examples/` (`a1.png` … `k2.png` plus `expected.json`: pairs keyed by letter, e.g. `{ "a": { "lang", "country", "card" } }`)
 
 ## Contributing
 
@@ -72,7 +72,7 @@ accounts. Please never commit real Wrapped screenshots or card text. Report secu
 - Have the privacy policy and terms (`src/app/privacy`, `src/app/terms`) reviewed, and add a contact address.
 - Pick the final name and logo (`APP_NAME` in `src/lib/constants.ts`).
 - Check `WRAPPED_REFERENCE_DATE` matches how Wrapped computes the age on the card.
-- Wrapped wording is known for English and Italian. Other languages still get the age, sign, join date and place
+- Wrapped wording is known for English, Italian and Turkish. Other languages still get the age, sign, join date and place
   read on their own, and the rest is typed in. To add one, add an entry to `src/lib/ocr/languages.ts` from a real
   screenshot of each card.
 - City names come from a dataset with mostly English names, plus close-spelling matching ("Lucerna" finds Luzern).

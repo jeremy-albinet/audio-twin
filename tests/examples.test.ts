@@ -1,6 +1,6 @@
 // End-to-end OCR on real Wrapped screenshots people shared: both layouts
 // (in-app story and "Share this story" image), several fonts and phones, and
-// Italian. They show other people's photos, so examples/ (screenshots plus
+// Italian and Turkish. They show other people's photos, so examples/ (screenshots plus
 // expected.json) is gitignored and this suite skips itself when it isn't there.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -21,7 +21,7 @@ const expectedFile = path.join(dir, "expected.json");
 type Expected = Record<string, { lang: string; card: ParsedTwinCard; country: string }>;
 const EXPECTED: Expected = existsSync(expectedFile) ? JSON.parse(readFileSync(expectedFile, "utf8")) : {};
 
-const TESSERACT: Record<string, string> = { en: "eng", it: "ita" };
+const TESSERACT: Record<string, string> = { en: "eng", it: "ita", tr: "tur" };
 
 const files = (id: string) => [1, 2].map((n) => path.join(dir, `${id}${n}.png`));
 const available =
@@ -43,7 +43,7 @@ async function prepare(file: string): Promise<Buffer> {
 }
 
 describe.skipIf(!available)("OCR on shared Wrapped screenshots", () => {
-  for (const lang of ["en", "it"]) {
+  for (const lang of Object.keys(TESSERACT)) {
     const ids = Object.keys(EXPECTED).filter((id) => EXPECTED[id].lang === lang);
     it(
       `reads every ${lang} pair (${ids.join(", ")})`,
