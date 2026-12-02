@@ -195,9 +195,10 @@ export async function updateContacts(userId: string, input: ContactsUpdateInput)
 // ---------------------------------------------------------------- matching
 
 /** Finds and records a match for one searching submission. Safe to call any time. */
-export async function runMatching(submissionId: string): Promise<Match | null> {
+export async function runMatching(submissionId: string, loaded?: Submission): Promise<Match | null> {
   const repo = getRepo();
-  const subject = await repo.getSubmission(submissionId);
+  // A caller that just read the submission can pass it in, saving a query.
+  const subject = loaded?.id === submissionId ? loaded : await repo.getSubmission(submissionId);
   if (!subject || subject.status !== "searching") return null;
 
   let pool = await candidatesFor(subject);
@@ -248,12 +249,46 @@ async function candidatesFor(subject: Submission): Promise<Submission[]> {
   return pool.filter((c) => !skip.has(c.id));
 }
 
+// Page views run these checks, but they don't need to run on every view: under
+// load each one is another query against a small database. These limits are
+// per server instance (a few instances run at once), which is plenty.
+const EXPIRY_CHECK_EVERY_MS = 60_000;
+const RECHECK_TWIN_EVERY_MS = 2 * 60_000;
+let lastExpiryCheck = 0;
+const lastTwinCheck = new Map<string, number>();
+
+/** Tests: forget when the checks above last ran. */
+export function resetPageCheckLimits(): void {
+  lastExpiryCheck = 0;
+  lastTwinCheck.clear();
+}
+
+/** Expires overdue matches, at most once a minute on this instance. */
+async function expireOverdueMatchesNow(): Promise<void> {
+  if (Date.now() - lastExpiryCheck < EXPIRY_CHECK_EVERY_MS) return;
+  await expireOverdueMatches();
+}
+
+/**
+ * A status visit looks for the twin again, at most every couple of minutes per
+ * person. A twin who signs up is matched by their own sign-up straight away,
+ * so this only catches stragglers; refreshing the page shouldn't query again.
+ */
+function twinCheckDue(submissionId: string): boolean {
+  const now = Date.now();
+  if (now - (lastTwinCheck.get(submissionId) ?? 0) < RECHECK_TWIN_EVERY_MS) return false;
+  if (lastTwinCheck.size > 10_000) lastTwinCheck.clear();
+  lastTwinCheck.set(submissionId, now);
+  return true;
+}
+
 /**
  * Closes pending matches whose time ran out, so both people search again.
  * Runs on any visit, not only theirs: otherwise someone who never comes back
  * keeps their match, and anyone else's twin among them, stuck.
  */
 export async function expireOverdueMatches(): Promise<number> {
+  lastExpiryCheck = Date.now();
   const overdue = await getRepo().listOverdueMatches(new Date().toISOString(), 20);
   for (const match of overdue) await closeMatch(match, "expired");
   return overdue.length;
@@ -350,13 +385,15 @@ export async function contactViews(userId: string): Promise<ContactView[]> {
 export async function getStatusView(userId: string): Promise<StatusView> {
   const repo = getRepo();
   // Each query is a round trip to the database, so run the independent ones together.
-  const [mine] = await Promise.all([repo.getSubmissionByUser(userId), expireOverdueMatches()]);
-  if (!mine) return { state: "none" };
+  const [loaded] = await Promise.all([repo.getSubmissionByUser(userId), expireOverdueMatchesNow()]);
+  if (!loaded) return { state: "none" };
+  let mine = loaded;
 
   // Doesn't depend on the twin match, so it loads while matching runs.
   const closestSummary = getClosestSummary(mine);
   closestSummary.catch(() => {}); // Awaited below; this only stops an early return leaving it unhandled.
-  let match = await repo.getActiveMatchForUser(userId);
+  // Someone still searching has no match (a match marks both people matched), so skip the lookup.
+  let match = mine.status === "matched" ? await repo.getActiveMatchForUser(userId) : null;
   if (match?.status === "pending" && new Date(match.expiresAt).getTime() < Date.now()) {
     await closeMatch(match, "expired");
     match = await repo.getActiveMatchForUser(userId);
@@ -364,12 +401,14 @@ export async function getStatusView(userId: string): Promise<StatusView> {
 
   if (!match) {
     if (mine.status === "matched") {
-      // The other side deleted their data mid-match: go back to searching.
+      // The match ended (the other side deleted their data, or it expired): search again.
       await repo.setSubmissionStatus(mine.id, "searching");
+      mine = { ...mine, status: "searching" };
+      lastTwinCheck.delete(mine.id);
     }
-    // Look again on every visit, so a twin who signed up since (or a submission
+    // Look again now and then, so a twin who signed up since (or a submission
     // that only fits after a matching-rule change) is picked up.
-    match = await runMatching(mine.id);
+    if (twinCheckDue(mine.id)) match = await runMatching(mine.id, mine);
   }
   const closest = await closestSummary;
   const searching = () =>
