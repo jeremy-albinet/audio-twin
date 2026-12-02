@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Contact } from "@/lib/contacts";
-import type { Match, Submission, SubmissionStatus } from "@/lib/types";
-import type { MatchPatch, NewMatch, NewSubmission, Repo } from "./types";
+import type { ClosestMatch, Match, Submission, SubmissionStatus } from "@/lib/types";
+import type { MatchPatch, NewClosestMatch, NewMatch, NewSubmission, Repo } from "./types";
 
 interface MemoryState {
   submissions: Map<string, Submission>;
@@ -9,6 +9,9 @@ interface MemoryState {
   matches: Map<string, Match>;
   reports: Array<{ matchId: string; reporterId: string; reason: string }>;
   feedback: Map<string, boolean>;
+  closestPicks: Array<{ from: string; to: string }>;
+  closestMatches: Map<string, ClosestMatch>;
+  closestReports: Array<{ closestMatchId: string; reporterId: string; reason: string }>;
 }
 
 // Survives dev-server hot reloads; resets when the server restarts.
@@ -19,7 +22,14 @@ const state: MemoryState = (globalStore.__twinFinderMemory ??= {
   matches: new Map(),
   reports: [],
   feedback: new Map(),
+  closestPicks: [],
+  closestMatches: new Map(),
+  closestReports: [],
 });
+// A store from before closest matches existed (dev hot reload).
+state.closestPicks ??= [];
+state.closestMatches ??= new Map();
+state.closestReports ??= [];
 
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -35,10 +45,23 @@ export const memoryRepo: Repo = {
     return sub ? clone(sub) : null;
   },
 
+  async getSubmissions(ids) {
+    return ids.flatMap((id) => {
+      const sub = state.submissions.get(id);
+      return sub ? [clone(sub)] : [];
+    });
+  },
+
   async insertSubmission(input: NewSubmission) {
     const { ocrRaw: _ocrRaw, ...rest } = input;
     void _ocrRaw;
-    const sub: Submission = { ...clone(rest), id: randomUUID(), status: "searching", createdAt: new Date().toISOString() };
+    const sub: Submission = {
+      ...clone(rest),
+      id: randomUUID(),
+      status: "searching",
+      closestOptIn: false,
+      createdAt: new Date().toISOString(),
+    };
     state.submissions.set(sub.id, sub);
     return clone(sub);
   },
@@ -65,6 +88,73 @@ export const memoryRepo: Repo = {
             (s.twin.age === subject.self.age && s.twin.sign === subject.self.sign)),
       )
       .map(clone);
+  },
+
+  async setClosestOptIn(id, on) {
+    const sub = state.submissions.get(id);
+    if (sub) sub.closestOptIn = on;
+  },
+
+  async findClosestCandidates(subject, minAge, maxAge) {
+    return [...state.submissions.values()]
+      .filter(
+        (s) =>
+          s.closestOptIn &&
+          s.status === "searching" &&
+          s.userId !== subject.userId &&
+          s.self.age >= minAge &&
+          s.self.age <= maxAge,
+      )
+      .map(clone);
+  },
+
+  async listClosestPicks(id) {
+    return {
+      outgoing: state.closestPicks.filter((p) => p.from === id).map((p) => p.to),
+      incoming: state.closestPicks.filter((p) => p.to === id).map((p) => p.from),
+    };
+  },
+
+  async insertClosestPick(from, to) {
+    if (!state.closestPicks.some((p) => p.from === from && p.to === to)) state.closestPicks.push({ from, to });
+  },
+
+  async deleteClosestPick(from, to) {
+    state.closestPicks = state.closestPicks.filter((p) => !(p.from === from && p.to === to));
+  },
+
+  async deleteClosestPicksFor(id) {
+    state.closestPicks = state.closestPicks.filter((p) => p.from !== id && p.to !== id);
+  },
+
+  async insertClosestMatch(input: NewClosestMatch) {
+    for (const m of state.closestMatches.values()) {
+      if ((m.subA === input.subA && m.subB === input.subB) || (m.subA === input.subB && m.subB === input.subA)) return null;
+    }
+    const match: ClosestMatch = { ...input, id: randomUUID(), status: "active", createdAt: new Date().toISOString() };
+    state.closestMatches.set(match.id, match);
+    return clone(match);
+  },
+
+  async getClosestMatch(id) {
+    const match = state.closestMatches.get(id);
+    return match ? clone(match) : null;
+  },
+
+  async listClosestMatches(id) {
+    return [...state.closestMatches.values()]
+      .filter((m) => m.subA === id || m.subB === id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(clone);
+  },
+
+  async setClosestMatchStatus(id, status) {
+    const match = state.closestMatches.get(id);
+    if (match) match.status = status;
+  },
+
+  async insertClosestReport(closestMatchId, reporterId, reason) {
+    state.closestReports.push({ closestMatchId, reporterId, reason });
   },
 
   async getContacts(userId) {
@@ -110,7 +200,10 @@ export const memoryRepo: Repo = {
     for (const sub of state.submissions.values()) submissions[sub.status] += 1;
     const matches = { pending: 0, revealed: 0, declined: 0, expired: 0, reported: 0 };
     for (const m of state.matches.values()) matches[m.status] += 1;
-    return { submissions, matches };
+    const closest = { optedIn: 0, matches: { active: 0, ended: 0, reported: 0 } };
+    for (const sub of state.submissions.values()) if (sub.closestOptIn) closest.optedIn += 1;
+    for (const m of state.closestMatches.values()) closest.matches[m.status] += 1;
+    return { submissions, matches, closest };
   },
 
   async pastPartnerIds(submissionId) {
@@ -131,6 +224,10 @@ export const memoryRepo: Repo = {
   },
 
   async deleteUser(userId) {
+    const subIds = new Set([...state.submissions.values()].filter((s) => s.userId === userId).map((s) => s.id));
+    state.closestPicks = state.closestPicks.filter((p) => !subIds.has(p.from) && !subIds.has(p.to));
+    for (const [id, m] of state.closestMatches) if (m.userA === userId || m.userB === userId) state.closestMatches.delete(id);
+    state.closestReports = state.closestReports.filter((r) => r.reporterId !== userId);
     for (const [id, sub] of state.submissions) if (sub.userId === userId) state.submissions.delete(id);
     state.contacts.delete(userId);
     for (const [id, m] of state.matches) if (m.userA === userId || m.userB === userId) state.matches.delete(id);

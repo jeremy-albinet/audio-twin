@@ -24,6 +24,10 @@ export default function TermsPage() {
         Matching is a best guess based on what Wrapped shows. A match might not be your real twin, and your real twin
         might never sign up. We can&rsquo;t guarantee results.
       </p>
+      <p>
+        Closest users, marked &ldquo;Not Twin&rdquo;, are people who come close to your Wrapped card but are not your
+        twin. The feature is optional and only for people 18 and over.
+      </p>
       <h2>Safety</h2>
       <p>
         You decide who you talk to. Meet people from the internet carefully. Report anything wrong from your match page,

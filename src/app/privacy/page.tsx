@@ -36,10 +36,17 @@ export default function PrivacyPage() {
 
       <h2>Who can see what</h2>
       <ul>
-        <li>Nobody can browse, search or list other users.</li>
+        <li>Nobody can browse or search other users.</li>
         <li>
-          Your contacts and note are shown to <strong>one person only: your match</strong>, and only after a mutual
-          match where you either turned on automatic reveal or tapped &ldquo;Yes&rdquo;.
+          <strong>Closest users (optional, 18+):</strong> if you tap &ldquo;Match closest user&rdquo;, you&rsquo;re
+          listed for other users who turned it on and whose Wrapped card you come close to. They see only your age, star
+          sign and roughly how far you are from the place on their card. Never your music, city, name or contacts.
+          Turn it off any time to leave every list.
+        </li>
+        <li>
+          Your contacts and note are shown only to <strong>the people you match with</strong>: your twin, after a mutual
+          match where you either turned on automatic reveal or tapped &ldquo;Yes&rdquo;, and a closest user, only if you
+          both picked each other.
         </li>
         <li>Your match never sees your birthday, exact city, email or account details.</li>
         <li>We don&rsquo;t sell data, show ads, or share data with Spotify or anyone else.</li>
@@ -48,7 +55,7 @@ export default function PrivacyPage() {
       <h2>Your consent and choices</h2>
       <p>
         We process your data because you ask us to find your match (your consent, which you give when you submit).
-        Automatic reveal is off unless you tick it. You can delete everything at any time in Settings: your account,
+        Automatic reveal and closest users are off unless you turn them on. You can delete everything at any time in Settings: your account,
         twin card, contacts and matches are removed immediately.
       </p>
 

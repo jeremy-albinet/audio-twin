@@ -18,9 +18,18 @@ import {
   type MatchCheck,
 } from "@/lib/matching";
 import { computeEditedFields, parseTwinCardText } from "@/lib/ocr/parse";
-import type { Match, MatchKind, MatchStatus, Submission, SubmissionStatus, TwinCard } from "@/lib/types";
+import type {
+  ClosestMatchStatus,
+  Match,
+  MatchKind,
+  MatchStatus,
+  Submission,
+  SubmissionStatus,
+  TwinCard,
+} from "@/lib/types";
 import type { SubmissionInput } from "@/lib/validation";
 import { ageAt, parseBirthDate } from "@/lib/zodiac";
+import { getClosestSummary, type ClosestSummary } from "./closest";
 import { getRepo } from "./repo";
 
 export type Result = { ok: true } | { ok: false; error: string };
@@ -155,11 +164,12 @@ interface MatchBase {
   score: number;
   checks: MatchCheck[];
   myCard: TwinCard;
+  closest: ClosestSummary;
 }
 
 export type StatusView =
   | { state: "none" }
-  | { state: "searching"; submittedAt: string; autoReveal: boolean; myCard: TwinCard }
+  | { state: "searching"; submittedAt: string; autoReveal: boolean; myCard: TwinCard; closest: ClosestSummary }
   | (MatchBase & { state: "pending"; iAccepted: boolean; expiresAt: string })
   | (MatchBase & {
       state: "revealed";
@@ -168,6 +178,20 @@ export type StatusView =
       note: string | null;
       firstMessage: string;
     });
+
+/** Someone's contacts as their match sees them, preferred first. Only call once they're revealed to the viewer. */
+export async function contactViews(userId: string): Promise<ContactView[]> {
+  return (await getRepo().getContacts(userId))
+    .sort((a, b) => Number(b.isPreferred) - Number(a.isPreferred))
+    .map((c) => ({
+      platform: c.platform,
+      label: PLATFORMS[c.platform].label,
+      display: contactDisplay(c),
+      url: contactUrl(c),
+      isPreferred: c.isPreferred,
+      sensitive: Boolean(PLATFORMS[c.platform].sensitive),
+    }));
+}
 
 export async function getStatusView(userId: string): Promise<StatusView> {
   const repo = getRepo();
@@ -188,14 +212,15 @@ export async function getStatusView(userId: string): Promise<StatusView> {
     // Look again on every visit, so a twin who signed up since (or a submission
     // that only fits after a matching-rule change) is picked up.
     match = await runMatching(mine.id);
-    if (!match) {
-      return { state: "searching", submittedAt: mine.createdAt, autoReveal: mine.autoReveal, myCard: mine.twin };
-    }
   }
+  const closest = await getClosestSummary(mine);
+  const searching = () =>
+    ({ state: "searching", submittedAt: mine.createdAt, autoReveal: mine.autoReveal, myCard: mine.twin, closest }) as const;
+  if (!match) return searching();
 
   const iAmA = match.userA === userId;
   const other = await repo.getSubmission(iAmA ? match.subB : match.subA);
-  if (!other) return { state: "searching", submittedAt: mine.createdAt, autoReveal: mine.autoReveal, myCard: mine.twin };
+  if (!other) return searching();
 
   const fit: MatchBase["fit"] =
     match.kind === "mutual" ? "both" : compareDirection(other.self, mine.twin).hardPass ? "mine" : "theirs";
@@ -210,22 +235,14 @@ export async function getStatusView(userId: string): Promise<StatusView> {
     score: match.score,
     checks: fit === "theirs" ? buildChecks(other.twin, mine, false) : buildChecks(mine.twin, other, fit === "both"),
     myCard: mine.twin,
+    closest,
   };
 
   if (match.status === "pending") {
     return { ...base, state: "pending", iAccepted: iAmA ? match.aAccepted : match.bAccepted, expiresAt: match.expiresAt };
   }
 
-  const contacts = (await repo.getContacts(other.userId))
-    .sort((a, b) => Number(b.isPreferred) - Number(a.isPreferred))
-    .map((c) => ({
-      platform: c.platform,
-      label: PLATFORMS[c.platform].label,
-      display: contactDisplay(c),
-      url: contactUrl(c),
-      isPreferred: c.isPreferred,
-      sensitive: Boolean(PLATFORMS[c.platform].sensitive),
-    }));
+  const contacts = await contactViews(other.userId);
 
   return {
     ...base,
@@ -363,6 +380,8 @@ export interface AdminMatchView {
 export interface AdminOverview {
   submissions: Record<SubmissionStatus, number>;
   matches: Record<MatchStatus, number>;
+  /** "Not Twin" closest matches: who turned it on, and matches by status. */
+  closest: { optedIn: number; matches: Record<ClosestMatchStatus, number> };
   recent: AdminMatchView[];
 }
 

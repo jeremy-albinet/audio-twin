@@ -1,12 +1,16 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
-import { acceptMatchAction, declineMatchAction, simulateTwinAction } from "@/app/actions";
+import { acceptMatchAction, closestOnAction, declineMatchAction, simulateTwinAction } from "@/app/actions";
 import { Loading } from "@/components/Loading";
 import { LogoMark } from "@/components/Logo";
+import { NotTwinTag } from "@/components/NotTwinTag";
 import { isDemoMode } from "@/lib/env";
 import type { MatchCheck } from "@/lib/matching";
 import { cityLabel, signLabel } from "@/lib/text";
 import { requireUser } from "@/server/auth";
+import type { ClosestSummary } from "@/server/closest";
 import { getStatusView } from "@/server/service";
 import { MatchReveal } from "./MatchReveal";
 import { ShareButton } from "./ShareButton";
@@ -23,6 +27,8 @@ export default function StatusPage() {
 
 async function Status() {
   const user = await requireUser("/status");
+  // The view checks match expiry against the clock, so it renders per request.
+  await connection();
   const view = await getStatusView(user.id);
 
   if (view.state === "none") redirect("/find");
@@ -68,6 +74,8 @@ async function Status() {
           <p className="text-sm text-white/70">Your twin needs to find this app too. Spread the word.</p>
           <ShareButton />
         </div>
+
+        <ClosestEntry closest={view.closest} />
 
         {isDemoMode() && (
           <form action={simulateTwinAction} className="w-full">
@@ -123,11 +131,59 @@ async function Status() {
             </form>
           </div>
         )}
+        {view.closest.on && <ClosestEntry closest={view.closest} />}
       </section>
     );
   }
 
-  return <MatchReveal view={view} />;
+  return (
+    <>
+      <MatchReveal view={view} />
+      {view.closest.on && <ClosestEntry closest={view.closest} />}
+    </>
+  );
+}
+
+/** "No twin yet?": the way into closest users, or a link back to them once it's on. */
+function ClosestEntry({ closest }: { closest: ClosestSummary }) {
+  if (!closest.allowed) return null;
+  if (closest.on) {
+    const news = [
+      closest.matched > 0 ? `${closest.matched} matched` : null,
+      closest.pickedMe > 0 ? `${closest.pickedMe} picked you` : null,
+    ].filter(Boolean);
+    return (
+      <Link href="/closest" className="card flex w-full items-center justify-between gap-3 p-4 text-left hover:border-white/40">
+        <span className="flex flex-col gap-1">
+          <span className="flex items-center gap-2 font-semibold">
+            Your closest users <NotTwinTag />
+          </span>
+          <span className="text-sm text-white/70">{news.length > 0 ? news.join(" · ") : "See who comes closest to your card"}</span>
+        </span>
+        <span aria-hidden className="text-xl text-lime">
+          →
+        </span>
+      </Link>
+    );
+  }
+  return (
+    <div className="card flex w-full flex-col gap-3 p-5 text-left">
+      <span className="flex items-center gap-2 font-semibold">
+        No twin yet? <NotTwinTag />
+      </span>
+      <p className="text-sm leading-relaxed text-white/70">
+        Match with the users who come closest to your card while you wait. They&rsquo;re not your twin, and contacts are
+        only shared if you both pick each other.
+      </p>
+      <form action={closestOnAction}>
+        <button className="pill pill-secondary w-full">Match closest user</button>
+      </form>
+      <p className="text-xs text-muted">
+        Others who turn this on will see your age, star sign and roughly how far you are from their card&rsquo;s place.
+        Never your music or contacts.
+      </p>
+    </div>
+  );
 }
 
 function Checks({ checks }: { checks: MatchCheck[] }) {

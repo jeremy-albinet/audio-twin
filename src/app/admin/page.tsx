@@ -38,6 +38,13 @@ async function AdminBody() {
         accounts are never shown here: only the match sees them.
       </p>
 
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="Closest on" value={overview.closest.optedIn} />
+        <Stat label="Not Twin matches" value={overview.closest.matches.active} />
+        <Stat label="Unmatched" value={overview.closest.matches.ended} />
+        <Stat label="Reported" value={overview.closest.matches.reported} />
+      </section>
+
       {overview.recent.length === 0 ? (
         <p className="card p-5 text-sm text-white/70">No matches yet.</p>
       ) : (

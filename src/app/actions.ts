@@ -7,6 +7,7 @@ import { isDemoMode, isSupabaseConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { submissionSchema } from "@/lib/validation";
 import { DEMO_COOKIE, DEMO_USERS, requireUser, safeNext } from "@/server/auth";
+import * as closest from "@/server/closest";
 import * as service from "@/server/service";
 
 // Actions change data, so they ask the Auth server rather than trust the token alone.
@@ -84,5 +85,49 @@ export async function simulateTwinAction(): Promise<void> {
   if (!isDemoMode()) return;
   const user = await requireUser("/status", STRICT);
   await service.simulateTwin(user.id);
+  refresh();
+}
+
+// ---------------------------------------------------------------- closest users
+
+function personIdFrom(formData: FormData): string {
+  return String(formData.get("personId") ?? "");
+}
+
+export async function closestOnAction(): Promise<void> {
+  const user = await requireUser("/closest", STRICT);
+  await closest.setClosestOptIn(user.id, true);
+  redirect("/closest");
+}
+
+export async function closestOffAction(): Promise<void> {
+  const user = await requireUser("/closest", STRICT);
+  await closest.setClosestOptIn(user.id, false);
+  refresh();
+}
+
+export async function pickClosestAction(formData: FormData): Promise<ActionResult> {
+  const user = await requireUser("/closest", STRICT);
+  const result = await closest.pickClosest(user.id, personIdFrom(formData));
+  refresh();
+  return result.ok ? { ok: true } : result;
+}
+
+export async function unpickClosestAction(formData: FormData): Promise<void> {
+  const user = await requireUser("/closest", STRICT);
+  await closest.unpickClosest(user.id, personIdFrom(formData));
+  refresh();
+}
+
+export async function endClosestMatchAction(formData: FormData): Promise<void> {
+  const user = await requireUser("/closest", STRICT);
+  await closest.endClosestMatch(user.id, matchIdFrom(formData));
+  refresh();
+}
+
+export async function reportClosestMatchAction(formData: FormData): Promise<void> {
+  const user = await requireUser("/closest", STRICT);
+  const reason = String(formData.get("reason") ?? "").trim() || "Reported";
+  await closest.reportClosestMatch(user.id, matchIdFrom(formData), reason);
   refresh();
 }

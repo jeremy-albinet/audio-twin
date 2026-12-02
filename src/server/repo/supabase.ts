@@ -2,8 +2,8 @@ import "server-only";
 import type { Contact, Platform } from "@/lib/contacts";
 import { countryName } from "@/lib/country";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
-import type { City, ListenTime, Match, Sign, Submission } from "@/lib/types";
-import type { MatchPatch, NewMatch, NewSubmission, Repo } from "./types";
+import type { City, ClosestMatch, ListenTime, Match, Sign, Submission } from "@/lib/types";
+import type { MatchPatch, NewClosestMatch, NewMatch, NewSubmission, Repo } from "./types";
 
 // All access goes through the service-role client, after the server has
 // authorised the user. RLS (supabase/migrations) blocks direct client access.
@@ -79,6 +79,7 @@ function toSubmission(row: Row): Submission {
     autoReveal: Boolean(row.auto_reveal),
     status: row.status as Submission["status"],
     contactNote: s(row.contact_note),
+    closestOptIn: Boolean(row.closest_opt_in),
     createdAt: String(row.created_at),
   };
 }
@@ -101,6 +102,19 @@ function toMatch(row: Row): Match {
   };
 }
 
+function toClosestMatch(row: Row): ClosestMatch {
+  return {
+    id: String(row.id),
+    subA: String(row.sub_a),
+    subB: String(row.sub_b),
+    userA: String(row.user_a),
+    userB: String(row.user_b),
+    code: String(row.code),
+    status: row.status as ClosestMatch["status"],
+    createdAt: String(row.created_at),
+  };
+}
+
 export const supabaseRepo: Repo = {
   async getSubmissionByUser(userId) {
     const row = check(await db().from("submissions").select("*").eq("user_id", userId).maybeSingle());
@@ -110,6 +124,12 @@ export const supabaseRepo: Repo = {
   async getSubmission(id) {
     const row = check(await db().from("submissions").select("*").eq("id", id).maybeSingle());
     return row ? toSubmission(row) : null;
+  },
+
+  async getSubmissions(ids) {
+    if (ids.length === 0) return [];
+    const rows = rowsOf(await db().from("submissions").select("*").in("id", ids));
+    return rows.map(toSubmission);
   },
 
   async insertSubmission(input: NewSubmission) {
@@ -184,6 +204,80 @@ export const supabaseRepo: Repo = {
     return rows.map(toSubmission);
   },
 
+  async setClosestOptIn(id, on) {
+    check(await db().from("submissions").update({ closest_opt_in: on, updated_at: new Date().toISOString() }).eq("id", id));
+  },
+
+  async findClosestCandidates(subject, minAge, maxAge) {
+    const rows = rowsOf(
+      await db()
+        .from("submissions")
+        .select("*")
+        .eq("closest_opt_in", true)
+        .eq("status", "searching")
+        .neq("user_id", subject.userId)
+        .gte("self_age", minAge)
+        .lte("self_age", maxAge)
+        .limit(500),
+    );
+    return rows.map(toSubmission);
+  },
+
+  async listClosestPicks(id) {
+    const rows = rowsOf(await db().from("closest_picks").select("from_sub, to_sub").or(`from_sub.eq.${id},to_sub.eq.${id}`));
+    return {
+      outgoing: rows.filter((r) => r.from_sub === id).map((r) => String(r.to_sub)),
+      incoming: rows.filter((r) => r.to_sub === id).map((r) => String(r.from_sub)),
+    };
+  },
+
+  async insertClosestPick(from, to) {
+    check(await db().from("closest_picks").upsert({ from_sub: from, to_sub: to }, { ignoreDuplicates: true }));
+  },
+
+  async deleteClosestPick(from, to) {
+    check(await db().from("closest_picks").delete().eq("from_sub", from).eq("to_sub", to));
+  },
+
+  async deleteClosestPicksFor(id) {
+    check(await db().from("closest_picks").delete().or(`from_sub.eq.${id},to_sub.eq.${id}`));
+  },
+
+  async insertClosestMatch(input: NewClosestMatch) {
+    const result = await db()
+      .from("closest_matches")
+      .insert({ sub_a: input.subA, sub_b: input.subB, user_a: input.userA, user_b: input.userB, code: input.code })
+      .select("*")
+      .single();
+    // 23505: the pair already has a row (both picked at the same moment, or matched before).
+    if (result.error?.code === "23505") return null;
+    return toClosestMatch(check(result));
+  },
+
+  async getClosestMatch(id) {
+    const row = check(await db().from("closest_matches").select("*").eq("id", id).maybeSingle());
+    return row ? toClosestMatch(row) : null;
+  },
+
+  async listClosestMatches(id) {
+    const rows = rowsOf(
+      await db()
+        .from("closest_matches")
+        .select("*")
+        .or(`sub_a.eq.${id},sub_b.eq.${id}`)
+        .order("created_at", { ascending: false }),
+    );
+    return rows.map(toClosestMatch);
+  },
+
+  async setClosestMatchStatus(id, status) {
+    check(await db().from("closest_matches").update({ status }).eq("id", id));
+  },
+
+  async insertClosestReport(closestMatchId, reporterId, reason) {
+    check(await db().from("reports").insert({ closest_match_id: closestMatchId, reporter_id: reporterId, reason }));
+  },
+
   async getContacts(userId) {
     const rows = rowsOf(
       await db().from("contacts").select("platform, handle, is_preferred").eq("user_id", userId).order("created_at"),
@@ -256,19 +350,23 @@ export const supabaseRepo: Repo = {
   },
 
   async countOverview() {
-    const count = async (table: "submissions" | "matches", status: string) => {
-      const { count: n, error } = await db().from(table).select("id", { count: "exact", head: true }).eq("status", status);
+    const count = async (table: "submissions" | "matches" | "closest_matches", column: string, value: string | boolean) => {
+      const { count: n, error } = await db().from(table).select("id", { count: "exact", head: true }).eq(column, value);
       if (error) throw new Error(`Database error: ${error.message}`);
       return n ?? 0;
     };
-    const [searching, matched, pending, revealed, declined, expired, reported] = await Promise.all([
-      count("submissions", "searching"),
-      count("submissions", "matched"),
-      ...(["pending", "revealed", "declined", "expired", "reported"] as const).map((s) => count("matches", s)),
-    ]);
+    const [searching, matched, pending, revealed, declined, expired, reported, optedIn, active, ended, closestReported] =
+      await Promise.all([
+        count("submissions", "status", "searching"),
+        count("submissions", "status", "matched"),
+        ...(["pending", "revealed", "declined", "expired", "reported"] as const).map((s) => count("matches", "status", s)),
+        count("submissions", "closest_opt_in", true),
+        ...(["active", "ended", "reported"] as const).map((s) => count("closest_matches", "status", s)),
+      ]);
     return {
       submissions: { searching, matched },
       matches: { pending, revealed, declined, expired, reported },
+      closest: { optedIn, matches: { active, ended, reported: closestReported } },
     };
   },
 
