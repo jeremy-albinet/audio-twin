@@ -198,6 +198,8 @@ export async function updateContacts(userId: string, input: ContactsUpdateInput)
 
 // ---------------------------------------------------------------- matching
 
+const MAX_MATCH_ATTEMPTS = 5;
+
 /** Finds and records a match for one searching submission. Safe to call any time. */
 export async function runMatching(submissionId: string, loaded?: Submission): Promise<Match | null> {
   const repo = getRepo();
@@ -207,7 +209,11 @@ export async function runMatching(submissionId: string, loaded?: Submission): Pr
 
   let pool = await candidatesFor(subject);
 
-  while (pool.length > 0) {
+  // Each turned-down candidate costs another candidate query, and a busy
+  // age + sign bucket can hold hundreds of people. Stop after a few: the next
+  // visit, sign-up or ended match looks again.
+  // ponytail: fixed cap; batch the candidates' pools in one query if matches get missed.
+  for (let attempt = 0; attempt < MAX_MATCH_ATTEMPTS && pool.length > 0; attempt++) {
     const best = pickBestCandidate(subject, pool);
     if (!best) return null;
     // They must want me too: not torn between me and someone else, and nobody better for them.
@@ -328,7 +334,8 @@ export async function rematchSearching(): Promise<number> {
 /** Ends a match and sends both people back to searching (each may match someone new). */
 async function closeMatch(match: Match, status: "declined" | "expired" | "reported"): Promise<void> {
   const repo = getRepo();
-  await repo.updateMatch(match.id, { status });
+  // Many visitors can find the same overdue match at once; only the first one closes it.
+  if (!(await repo.transitionMatch(match.id, match.status, status))) return;
   await repo.setSubmissionStatus(match.subA, "searching");
   await repo.setSubmissionStatus(match.subB, "searching");
   await runMatching(match.subA);

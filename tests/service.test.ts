@@ -6,6 +6,7 @@ import {
   createSubmission,
   declineMatch,
   deleteUserData,
+  expireOverdueMatches,
   getAdminOverview,
   getSelfDetailsView,
   getContactsView,
@@ -320,6 +321,29 @@ describe("matching service (demo store)", () => {
       expect((await getRepo().getSubmissionByUser("demo-sam"))?.status).toBe("searching");
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("closes an overdue match only once when several visits race", async () => {
+    await createSubmission("demo-alex", you(false));
+    await createSubmission("demo-sam", twin(false));
+    const match = await getRepo().getActiveMatchForUser("demo-alex");
+    expect(match).not.toBeNull();
+    const transition = vi.spyOn(getRepo(), "transitionMatch");
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 15 * 24 * 60 * 60 * 1000);
+      // Each server instance runs its own expiry check, so they can find the same match at once.
+      await Promise.all([expireOverdueMatches(), expireOverdueMatches(), expireOverdueMatches()]);
+      const tries = transition.mock.calls.filter(([id]) => id === match!.id).length;
+      const won = (await Promise.all(transition.mock.results.map((r) => r.value))).filter(Boolean);
+      expect(tries).toBeGreaterThan(1);
+      expect(won).toHaveLength(1);
+      expect((await getRepo().getMatch(match!.id))?.status).toBe("expired");
+    } finally {
+      vi.useRealTimers();
+      transition.mockRestore();
     }
   });
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Contact } from "@/lib/contacts";
-import type { ClosestMatch, Match, Submission, SubmissionStatus } from "@/lib/types";
+import type { ClosestMatch, Match, MatchStatus, Submission, SubmissionStatus } from "@/lib/types";
 import type { MatchPatch, NewClosestMatch, NewMatch, NewSubmission, Repo } from "./types";
 
 interface MemoryState {
@@ -206,6 +206,13 @@ export const memoryRepo: Repo = {
   async updateMatch(id, patch: MatchPatch) {
     const match = state.matches.get(id);
     if (match) Object.assign(match, patch);
+  },
+
+  async transitionMatch(id, from: MatchStatus, to: MatchStatus) {
+    const match = state.matches.get(id);
+    if (!match || match.status !== from) return false;
+    match.status = to;
+    return true;
   },
 
   async listOverdueMatches(now, limit) {

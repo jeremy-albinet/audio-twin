@@ -60,6 +60,8 @@ export interface Repo {
   /** The user's pending or revealed match, if any. */
   getActiveMatchForUser(userId: string): Promise<Match | null>;
   updateMatch(id: string, patch: MatchPatch): Promise<void>;
+  /** Sets the status only if it's still `from`. False when someone else changed it first. */
+  transitionMatch(id: string, from: MatchStatus, to: MatchStatus): Promise<boolean>;
   /** Pending matches that expired before `now` (ISO), oldest first. */
   listOverdueMatches(now: string, limit: number): Promise<Match[]>;
   /** Submission ids this submission has ever been matched with. */

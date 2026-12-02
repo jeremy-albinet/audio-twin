@@ -7,7 +7,10 @@ import type { MatchPatch, NewClosestMatch, NewMatch, NewSubmission, Repo } from 
 
 // All access goes through the service-role client, after the server has
 // authorised the user. RLS (supabase/migrations) blocks direct client access.
-const db = () => createSupabaseAdminClient();
+// One client per server instance: it holds no per-user state, so there's no
+// reason to rebuild it (and its auth helper) for every query.
+let admin: ReturnType<typeof createSupabaseAdminClient> | undefined;
+const db = () => (admin ??= createSupabaseAdminClient());
 
 type Row = Record<string, unknown>;
 
@@ -45,6 +48,11 @@ function cityTo(city: City, prefix: "self" | "twin"): Row {
 
 const n = (value: unknown) => (value === null || value === undefined ? null : Number(value));
 const s = (value: unknown) => (value === null || value === undefined ? null : String(value));
+
+// What toSubmission reads. Leaves out ocr_raw (up to ~5 KB a row), which only
+// gets written, so candidate lists stay small.
+const SUBMISSION_COLUMNS =
+  "id, user_id, status, created_at, edited_fields, auto_reveal, contact_note, closest_opt_in, self_changes, self_age, self_sign, self_city_id, self_city_name, self_country, self_lat, self_lng, self_join_year, self_join_month, self_listen_time, twin_age, twin_sign, twin_city_id, twin_city_name, twin_country, twin_lat, twin_lng, twin_join_year, twin_join_month, twin_listen_time, artist_a, artist_b, genre, listening_age_decade, shared_artist_count, song_title, song_artist, song_plays, card_lang";
 
 function toSubmission(row: Row): Submission {
   return {
@@ -118,18 +126,18 @@ function toClosestMatch(row: Row): ClosestMatch {
 
 export const supabaseRepo: Repo = {
   async getSubmissionByUser(userId) {
-    const row = check(await db().from("submissions").select("*").eq("user_id", userId).maybeSingle());
+    const row = check(await db().from("submissions").select(SUBMISSION_COLUMNS).eq("user_id", userId).maybeSingle());
     return row ? toSubmission(row) : null;
   },
 
   async getSubmission(id) {
-    const row = check(await db().from("submissions").select("*").eq("id", id).maybeSingle());
+    const row = check(await db().from("submissions").select(SUBMISSION_COLUMNS).eq("id", id).maybeSingle());
     return row ? toSubmission(row) : null;
   },
 
   async getSubmissions(ids) {
     if (ids.length === 0) return [];
-    const rows = rowsOf(await db().from("submissions").select("*").in("id", ids));
+    const rows = rowsOf(await db().from("submissions").select(SUBMISSION_COLUMNS).in("id", ids));
     return rows.map(toSubmission);
   },
 
@@ -165,10 +173,11 @@ export const supabaseRepo: Repo = {
           edited_fields: input.editedFields,
           auto_reveal: input.autoReveal,
         })
-        .select("*")
+        .select(SUBMISSION_COLUMNS)
         .single(),
     );
-    return toSubmission(row);
+    // .single() errors (and check() throws) when no row comes back.
+    return toSubmission(row as Row);
   },
 
   async setSubmissionStatus(id, status) {
@@ -214,7 +223,7 @@ export const supabaseRepo: Repo = {
     const rows = rowsOf(
       await db()
         .from("submissions")
-        .select("*")
+        .select(SUBMISSION_COLUMNS)
         .eq("status", "searching")
         .neq("user_id", subject.userId)
         .or(filter)
@@ -229,7 +238,7 @@ export const supabaseRepo: Repo = {
     const all: Submission[] = [];
     for (let from = 0; ; from += PAGE) {
       const rows = rowsOf(
-        await db().from("submissions").select("*").eq("status", "searching").order("created_at").range(from, from + PAGE - 1),
+        await db().from("submissions").select(SUBMISSION_COLUMNS).eq("status", "searching").order("created_at").range(from, from + PAGE - 1),
       );
       all.push(...rows.map(toSubmission));
       if (rows.length < PAGE) return all;
@@ -244,7 +253,7 @@ export const supabaseRepo: Repo = {
     const rows = rowsOf(
       await db()
         .from("submissions")
-        .select("*")
+        .select(SUBMISSION_COLUMNS)
         .eq("closest_opt_in", true)
         .eq("status", "searching")
         .neq("user_id", subject.userId)
@@ -378,6 +387,11 @@ export const supabaseRepo: Repo = {
     if (patch.aAccepted !== undefined) row.a_accepted = patch.aAccepted;
     if (patch.bAccepted !== undefined) row.b_accepted = patch.bAccepted;
     check(await db().from("matches").update(row).eq("id", id));
+  },
+
+  async transitionMatch(id, from, to) {
+    const rows = rowsOf(await db().from("matches").update({ status: to }).eq("id", id).eq("status", from).select("id"));
+    return rows.length === 1;
   },
 
   async listOverdueMatches(now, limit) {
