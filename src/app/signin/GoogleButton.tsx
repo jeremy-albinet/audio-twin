@@ -3,19 +3,34 @@
 import { useState } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
+const SLOW_MS = 15_000;
+
 export function GoogleButton({ next }: { next: string }) {
   const [busy, setBusy] = useState(false);
+  const [slow, setSlow] = useState(false);
 
   async function signIn() {
     setBusy(true);
+    setSlow(false);
+    // When sign-in is overloaded the redirect to Google can hang. Let people try again instead of waiting forever.
+    const timer = setTimeout(() => {
+      setBusy(false);
+      setSlow(true);
+    }, SLOW_MS);
     const supabase = createSupabaseBrowserClient();
-    await supabase.auth.signInWithOAuth({
+    const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}` },
     });
+    if (error) {
+      clearTimeout(timer);
+      setBusy(false);
+      setSlow(true);
+    }
   }
 
   return (
+    <>
     <button onClick={signIn} disabled={busy} className="pill pill-primary w-full">
       <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden>
         <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
@@ -23,7 +38,13 @@ export function GoogleButton({ next }: { next: string }) {
         <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z" />
         <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" />
       </svg>
-      {busy ? "Opening Google…" : "Continue with Google"}
+      {busy ? "Opening Google…" : slow ? "Try again" : "Continue with Google"}
     </button>
+    {slow && (
+      <p role="status" className="mt-2 text-center text-sm opacity-70">
+        Sign-in is busy right now. Give it a moment and try again.
+      </p>
+    )}
+    </>
   );
 }
