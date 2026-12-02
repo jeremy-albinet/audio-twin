@@ -57,6 +57,9 @@ const COUNTRY_ALIASES: Record<string, string> = {
   srbija: "RS",
   hrvatska: "HR",
   "republic of ireland": "IE",
+  palestine: "PS",
+  // OCR reads the U of "US" as a V.
+  vs: "US",
 };
 
 /**

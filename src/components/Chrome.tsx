@@ -61,7 +61,11 @@ export function Footer() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
         <p>
           {APP_NAME} is a fan project. Not affiliated with or endorsed by Spotify. Spotify and Wrapped are
-          trademarks of Spotify AB.
+          trademarks of Spotify AB. City data from{" "}
+          <a href="https://www.geonames.org/" className="underline hover:text-white" rel="noreferrer" target="_blank">
+            GeoNames
+          </a>{" "}
+          (CC BY 4.0).
         </p>
         <div className="flex gap-2">
           <Link href="/privacy" className="inline-flex min-h-10 items-center px-1 hover:text-white">

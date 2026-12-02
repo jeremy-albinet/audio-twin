@@ -39,6 +39,7 @@ Open http://localhost:3000. With no Supabase keys the app runs in **demo mode**:
 | Twin-card parser | `src/lib/ocr/parse.ts` |
 | Matching rules and scoring | `src/lib/matching.ts` |
 | City search (offline GeoNames data) | `src/lib/cities.ts`, `src/app/api/cities` |
+| City names in other languages ("Wien", "Londres") | `src/data/city-aliases.json`, built by `scripts/build-city-aliases.mjs` |
 | Submit, match, reveal, delete | `src/server/service.ts` |
 | Storage (memory for demo, Supabase for real) | `src/server/repo/` |
 | The 5-step "Find my twin" flow | `src/app/find/FindFlow.tsx` |
@@ -67,6 +68,9 @@ accounts. Please never commit real Wrapped screenshots or card text. Report secu
 
 [MIT](LICENSE)
 
+City data comes from [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)),
+via [all-the-cities](https://github.com/zeke/all-the-cities) and `src/data/city-aliases.json`.
+
 ## Before launch
 
 - Have the privacy policy and terms (`src/app/privacy`, `src/app/terms`) reviewed, and add a contact address.
@@ -75,6 +79,3 @@ accounts. Please never commit real Wrapped screenshots or card text. Report secu
 - Wrapped wording is known for English, Italian and Turkish. Other languages still get the age, sign, join date and place
   read on their own, and the rest is typed in. To add one, add an entry to `src/lib/ocr/languages.ts` from a real
   screenshot of each card.
-- City names come from a dataset with mostly English names, plus close-spelling matching ("Lucerna" finds Luzern).
-  Very different translations ("Bruxelles", "Monaco di Baviera") aren't found, so the user picks the city. GeoNames'
-  alternate-names file would fix this.
