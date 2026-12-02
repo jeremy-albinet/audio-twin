@@ -1,8 +1,8 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
-import { isDemoMode, isSupabaseConfigured } from "@/lib/env";
+import { isAdminEmail, isDemoMode, isSupabaseConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export interface AppUser {
@@ -59,6 +59,22 @@ async function getDemoUser(): Promise<AppUser | null> {
 export async function requireUser(next: string, options: { strict?: boolean } = {}): Promise<AppUser> {
   const user = await getUser(options);
   if (!user) redirect(`/signin?next=${encodeURIComponent(next)}`);
+  return user;
+}
+
+/** Whether this user may see the admin page. Demo users can, locally only (demo mode never runs in production). */
+export function isAdmin(user: AppUser | null): boolean {
+  if (!user) return false;
+  return user.demo ? isDemoMode() : isAdminEmail(user.label);
+}
+
+/**
+ * For the admin page: checks the account with the Auth server, and answers
+ * "not found" to everyone else so the page's existence isn't advertised.
+ */
+export async function requireAdmin(): Promise<AppUser> {
+  const user = await requireUser("/admin", { strict: true });
+  if (!isAdmin(user)) notFound();
   return user;
 }
 

@@ -250,6 +250,28 @@ export const supabaseRepo: Repo = {
     check(await db().from("matches").update(row).eq("id", id));
   },
 
+  async listRecentMatches(limit) {
+    const rows = rowsOf(await db().from("matches").select("*").order("created_at", { ascending: false }).limit(limit));
+    return rows.map(toMatch);
+  },
+
+  async countOverview() {
+    const count = async (table: "submissions" | "matches", status: string) => {
+      const { count: n, error } = await db().from(table).select("id", { count: "exact", head: true }).eq("status", status);
+      if (error) throw new Error(`Database error: ${error.message}`);
+      return n ?? 0;
+    };
+    const [searching, matched, pending, revealed, declined, expired, reported] = await Promise.all([
+      count("submissions", "searching"),
+      count("submissions", "matched"),
+      ...(["pending", "revealed", "declined", "expired", "reported"] as const).map((s) => count("matches", s)),
+    ]);
+    return {
+      submissions: { searching, matched },
+      matches: { pending, revealed, declined, expired, reported },
+    };
+  },
+
   async pastPartnerIds(submissionId) {
     const rows = rowsOf(
       await db().from("matches").select("sub_a, sub_b").or(`sub_a.eq.${submissionId},sub_b.eq.${submissionId}`),

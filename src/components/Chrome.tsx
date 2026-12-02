@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { APP_NAME } from "@/lib/constants";
 import { isDemoMode } from "@/lib/env";
-import { getUser } from "@/server/auth";
+import { getUser, isAdmin } from "@/server/auth";
 import { LogoMark } from "./Logo";
 
 export function Header() {
@@ -39,6 +39,11 @@ async function UserNav() {
       <Link href="/status" className="pill pill-ghost min-h-9 px-2.5 sm:px-3">
         My twin
       </Link>
+      {isAdmin(user) && (
+        <Link href="/admin" className="pill pill-ghost min-h-9 px-2.5 sm:px-3">
+          Admin
+        </Link>
+      )}
       <Link href="/settings" className="pill pill-ghost min-h-9 px-2.5 sm:px-3" title={user.label}>
         Settings
       </Link>

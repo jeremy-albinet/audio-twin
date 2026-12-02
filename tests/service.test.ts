@@ -6,8 +6,10 @@ import {
   createSubmission,
   declineMatch,
   deleteUserData,
+  getAdminOverview,
   getStatusView,
 } from "@/server/service";
+import { isAdminEmail } from "@/lib/env";
 import { getRepo } from "@/server/repo";
 import { BRUSSELS as BRUSSELS_CITY, youCard } from "./helpers";
 
@@ -181,6 +183,34 @@ describe("matching service (demo store)", () => {
     // Sam sees the join date Alex's card gives, to check it's really them.
     expect(sam.checks).toContainEqual({ label: "Joined", value: "June 2019 (not confirmed)", ok: false });
     expect((await getStatusView("demo-alex")).state).toBe("pending");
+  });
+
+  it("gives admins an overview of matches without anyone's contacts", async () => {
+    await createSubmission("demo-alex", you(false));
+    await createSubmission("demo-sam", twin(false));
+    const overview = await getAdminOverview();
+    expect(overview.submissions).toEqual({ searching: 0, matched: 2 });
+    expect(overview.matches.pending).toBe(1);
+    expect(overview.recent).toHaveLength(1);
+    expect(overview.recent[0]).toMatchObject({ kind: "mutual", status: "pending", accepted: [false, false] });
+    expect(overview.recent[0].checks.length).toBeGreaterThan(0);
+    const text = JSON.stringify(overview);
+    expect(text).not.toContain("@you.test");
+    expect(text).not.toContain("twin_test");
+  });
+
+  it("only treats listed emails as admins", () => {
+    vi.stubEnv("ADMIN_EMAILS", " Admin@Example.com , other@example.com");
+    try {
+      expect(isAdminEmail("admin@example.com")).toBe(true);
+      expect(isAdminEmail("ADMIN@example.com ")).toBe(true);
+      expect(isAdminEmail("someone@example.com")).toBe(false);
+      expect(isAdminEmail(null)).toBe(false);
+      vi.stubEnv("ADMIN_EMAILS", "");
+      expect(isAdminEmail("admin@example.com")).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("won't accept a match after it expired, and frees both sides", async () => {

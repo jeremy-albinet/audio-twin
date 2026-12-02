@@ -98,6 +98,21 @@ export const memoryRepo: Repo = {
     if (match) Object.assign(match, patch);
   },
 
+  async listRecentMatches(limit) {
+    return [...state.matches.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit)
+      .map(clone);
+  },
+
+  async countOverview() {
+    const submissions = { searching: 0, matched: 0 };
+    for (const sub of state.submissions.values()) submissions[sub.status] += 1;
+    const matches = { pending: 0, revealed: 0, declined: 0, expired: 0, reported: 0 };
+    for (const m of state.matches.values()) matches[m.status] += 1;
+    return { submissions, matches };
+  },
+
   async pastPartnerIds(submissionId) {
     const ids: string[] = [];
     for (const m of state.matches.values()) {

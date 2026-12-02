@@ -18,7 +18,7 @@ import {
   type MatchCheck,
 } from "@/lib/matching";
 import { computeEditedFields, parseTwinCardText } from "@/lib/ocr/parse";
-import type { Match, MatchKind, Submission, TwinCard } from "@/lib/types";
+import type { Match, MatchKind, MatchStatus, Submission, SubmissionStatus, TwinCard } from "@/lib/types";
 import type { SubmissionInput } from "@/lib/validation";
 import { ageAt, parseBirthDate } from "@/lib/zodiac";
 import { getRepo } from "./repo";
@@ -342,4 +342,67 @@ export async function simulateTwin(userId: string): Promise<Result> {
   });
   await runMatching(created.id);
   return { ok: true };
+}
+
+// ---------------------------------------------------------------- admin
+
+export interface AdminMatchView {
+  id: string;
+  kind: MatchKind;
+  status: MatchStatus;
+  score: number;
+  createdAt: string;
+  expiresAt: string;
+  accepted: [boolean, boolean];
+  /** Each side's card: where it says the twin is, and how many fields the person changed. */
+  cards: Array<{ place: string; age: number; sign: TwinCard["sign"]; edits: number } | null>;
+  /** Why the matcher paired them, from the card that links the two. */
+  checks: MatchCheck[];
+}
+
+export interface AdminOverview {
+  submissions: Record<SubmissionStatus, number>;
+  matches: Record<MatchStatus, number>;
+  recent: AdminMatchView[];
+}
+
+/**
+ * Match overview for the admin page. Callers must check the user is an admin.
+ * Leaves out contacts, notes and accounts: the privacy policy shows contacts
+ * to one person only, the match.
+ */
+export async function getAdminOverview(limit = 100): Promise<AdminOverview> {
+  const repo = getRepo();
+  const [counts, matches] = await Promise.all([repo.countOverview(), repo.listRecentMatches(limit)]);
+  const recent = await Promise.all(
+    matches.map(async (match): Promise<AdminMatchView> => {
+      const [a, b] = await Promise.all([repo.getSubmission(match.subA), repo.getSubmission(match.subB)]);
+      let checks: MatchCheck[] = [];
+      if (a && b) {
+        if (match.kind === "mutual") checks = buildChecks(a.twin, b, true);
+        else checks = compareDirection(b.self, a.twin).hardPass ? buildChecks(a.twin, b, false) : buildChecks(b.twin, a, false);
+      }
+      const card = (sub: Submission | null) =>
+        sub
+          ? {
+              place: `${sub.twin.city.name}, ${sub.twin.city.country}`,
+              age: sub.twin.age,
+              sign: sub.twin.sign,
+              edits: sub.editedFields.length,
+            }
+          : null;
+      return {
+        id: match.id,
+        kind: match.kind,
+        status: match.status,
+        score: match.score,
+        createdAt: match.createdAt,
+        expiresAt: match.expiresAt,
+        accepted: [match.aAccepted, match.bAccepted],
+        cards: [card(a), card(b)],
+        checks,
+      };
+    }),
+  );
+  return { ...counts, recent };
 }

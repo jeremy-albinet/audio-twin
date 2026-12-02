@@ -31,6 +31,11 @@ export interface Repo {
   /** Submission ids this submission has ever been matched with. */
   pastPartnerIds(submissionId: string): Promise<string[]>;
 
+  /** Admin overview: the newest matches, any status. */
+  listRecentMatches(limit: number): Promise<Match[]>;
+  /** Admin overview: how many submissions and matches there are, by status. */
+  countOverview(): Promise<{ submissions: Record<SubmissionStatus, number>; matches: Record<MatchStatus, number> }>;
+
   insertReport(matchId: string, reporterId: string, reason: string): Promise<void>;
   upsertFeedback(matchId: string, userId: string, wasTwin: boolean): Promise<void>;
   /** Removes the user's submission, contacts, matches, reports and feedback. */
