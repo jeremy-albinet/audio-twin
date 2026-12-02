@@ -124,6 +124,22 @@ describe("localized places", () => {
     expect(resolveCity("Santiago de los, Caballeros")).toMatchObject({ country: "DO" });
   });
 
+  it("knows cities by their names in other languages", () => {
+    expect(resolveCity("Wien, Österreich")).toMatchObject({ name: "Vienna", country: "AT" });
+    expect(resolveCity("Londres, Inglaterra")).toMatchObject({ name: "London", country: "GB" });
+    expect(resolveCity("Parigi, Francia")).toMatchObject({ name: "Paris", country: "FR" });
+    expect(resolveCity("Esmirna, Turquía")).toMatchObject({ name: "İzmir", country: "TR" });
+    expect(resolveCity("Hull, Inghilterra")).toMatchObject({ name: "Kingston upon Hull" });
+    expect(searchCities("Estocolmo")[0]).toMatchObject({ name: "Stockholm" });
+  });
+
+  it("never lets another language's name beat a city's own", () => {
+    // GeoNames lists "Bienne" for Vienna too.
+    expect(searchCities("Bienne")[0]).toMatchObject({ name: "Biel/Bienne", country: "CH" });
+    expect(searchCities("Ber")[0]).toMatchObject({ name: "Berlin" });
+    expect(searchCities("Lo")[0]).toMatchObject({ name: "London" });
+  });
+
   it("prefers a whole-word start to a loose spelling, but never guesses twice", () => {
     expect(resolveCity("New York, USA")).toMatchObject({ name: "New York City" });
     // A guessed country only takes an exact city name.
