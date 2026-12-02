@@ -349,10 +349,13 @@ export async function contactViews(userId: string): Promise<ContactView[]> {
 
 export async function getStatusView(userId: string): Promise<StatusView> {
   const repo = getRepo();
-  const mine = await repo.getSubmissionByUser(userId);
+  // Each query is a round trip to the database, so run the independent ones together.
+  const [mine] = await Promise.all([repo.getSubmissionByUser(userId), expireOverdueMatches()]);
   if (!mine) return { state: "none" };
 
-  await expireOverdueMatches();
+  // Doesn't depend on the twin match, so it loads while matching runs.
+  const closestSummary = getClosestSummary(mine);
+  closestSummary.catch(() => {}); // Awaited below; this only stops an early return leaving it unhandled.
   let match = await repo.getActiveMatchForUser(userId);
   if (match?.status === "pending" && new Date(match.expiresAt).getTime() < Date.now()) {
     await closeMatch(match, "expired");
@@ -368,7 +371,7 @@ export async function getStatusView(userId: string): Promise<StatusView> {
     // that only fits after a matching-rule change) is picked up.
     match = await runMatching(mine.id);
   }
-  const closest = await getClosestSummary(mine);
+  const closest = await closestSummary;
   const searching = () =>
     ({ state: "searching", submittedAt: mine.createdAt, autoReveal: mine.autoReveal, myCard: mine.twin, closest }) as const;
   if (!match) return searching();
