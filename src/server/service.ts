@@ -1,0 +1,343 @@
+import "server-only";
+import { randomInt } from "node:crypto";
+import { getCityById, resolveCity } from "@/lib/cities";
+import {
+  APP_NAME,
+  MATCH_EXPIRY_DAYS,
+  MAX_EDITS_FOR_AUTO_REVEAL,
+  WRAPPED_REFERENCE_DATE,
+} from "@/lib/constants";
+import { contactDisplay, contactUrl, normalizeHandle, PLATFORMS, type Contact } from "@/lib/contacts";
+import {
+  buildChecks,
+  buildFirstMessage,
+  compareDirection,
+  generateMatchCode,
+  initialMatchStatus,
+  pickBestCandidate,
+  type MatchCheck,
+} from "@/lib/matching";
+import { computeEditedFields, parseTwinCardText } from "@/lib/ocr/parse";
+import type { Match, MatchKind, Submission, TwinCard } from "@/lib/types";
+import type { SubmissionInput } from "@/lib/validation";
+import { ageAt, parseBirthDate } from "@/lib/zodiac";
+import { getRepo } from "./repo";
+
+export type Result = { ok: true } | { ok: false; error: string };
+
+// ---------------------------------------------------------------- submitting
+
+export async function createSubmission(userId: string, input: SubmissionInput): Promise<Result> {
+  const repo = getRepo();
+  if (await repo.getSubmissionByUser(userId)) {
+    return { ok: false, error: "You've already submitted. Delete your data in Settings to start over." };
+  }
+
+  const twinCity = getCityById(input.twin.cityId);
+  const selfCity = getCityById(input.self.cityId);
+  if (!twinCity || !selfCity) return { ok: false, error: "Please pick both cities from the suggestions." };
+
+  const birth = parseBirthDate(input.self.birthDate);
+  if (!birth) return { ok: false, error: "That birthday doesn't look right." };
+  const age = ageAt(birth, WRAPPED_REFERENCE_DATE);
+  if (age < 13 || age > 99) return { ok: false, error: "You need to be at least 13 to use this app." };
+
+  const contacts: Contact[] = [];
+  for (const c of input.contacts) {
+    const handle = normalizeHandle(c.platform, c.handle);
+    if (!handle) return { ok: false, error: `That ${PLATFORMS[c.platform].label} handle doesn't look right.` };
+    contacts.push({ platform: c.platform, handle, isPreferred: c.isPreferred });
+  }
+  if (!contacts.some((c) => c.isPreferred)) contacts[0].isPreferred = true;
+
+  // Re-parse the OCR text here rather than trusting the browser's edit list.
+  const parsed = parseTwinCardText(input.ocrText, input.twin.lang);
+  // The language we recognised wins over the picker: it decides which genres compare.
+  const twin: TwinCard = { ...input.twin, city: twinCity, lang: parsed.lang ?? input.twin.lang };
+  const ocrCity = parsed.locationText ? resolveCity(parsed.locationText) : null;
+  const editedFields = computeEditedFields(parsed, twin, ocrCity?.id);
+
+  await repo.replaceContacts(userId, contacts);
+  const submission = await repo.insertSubmission({
+    userId,
+    self: {
+      age,
+      sign: input.self.sign,
+      city: selfCity,
+      joinYear: input.self.joinYear,
+      joinMonth: input.self.joinMonth,
+      listenTime: input.self.listenTime,
+    },
+    twin,
+    editedFields,
+    autoReveal: input.autoRevealConsent && editedFields.length <= MAX_EDITS_FOR_AUTO_REVEAL,
+    contactNote: input.contactNote || null,
+    ocrRaw: { text: input.ocrText.slice(0, 5000), parsed },
+  });
+
+  await runMatching(submission.id);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- matching
+
+/** Finds and records a match for one searching submission. Safe to call any time. */
+export async function runMatching(submissionId: string): Promise<Match | null> {
+  const repo = getRepo();
+  const subject = await repo.getSubmission(submissionId);
+  if (!subject || subject.status !== "searching") return null;
+
+  const past = new Set(await repo.pastPartnerIds(subject.id));
+  let pool = (await repo.findCandidates(subject)).filter((c) => !past.has(c.id));
+
+  while (pool.length > 0) {
+    const best = pickBestCandidate(subject, pool);
+    if (!best) return null;
+    // Claim both sides atomically so two concurrent sign-ups can't grab the same twin.
+    if (!(await repo.transitionSubmission(best.submission.id, "searching", "matched"))) {
+      pool = pool.filter((c) => c.id !== best.submission.id);
+      continue;
+    }
+    if (!(await repo.transitionSubmission(subject.id, "searching", "matched"))) {
+      // Someone else matched the subject first. Release the claimed twin and
+      // let it look again, or it would sit unmatched until something else happens.
+      await repo.setSubmissionStatus(best.submission.id, "searching");
+      await runMatching(best.submission.id);
+      return null;
+    }
+    const expiresAt = new Date(Date.now() + MATCH_EXPIRY_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    return repo.insertMatch({
+      subA: subject.id,
+      subB: best.submission.id,
+      userA: subject.userId,
+      userB: best.submission.userId,
+      score: best.score,
+      kind: best.kind,
+      code: generateMatchCode(() => randomInt(0, 1_000_000) / 1_000_000),
+      status: initialMatchStatus(best.kind, best.score, subject, best.submission),
+      aAccepted: false,
+      bAccepted: false,
+      expiresAt,
+    });
+  }
+  return null;
+}
+
+/** Ends a match and sends both people back to searching (each may match someone new). */
+async function closeMatch(match: Match, status: "declined" | "expired" | "reported"): Promise<void> {
+  const repo = getRepo();
+  await repo.updateMatch(match.id, { status });
+  await repo.setSubmissionStatus(match.subA, "searching");
+  await repo.setSubmissionStatus(match.subB, "searching");
+  await runMatching(match.subA);
+  await runMatching(match.subB);
+}
+
+// ---------------------------------------------------------------- status page
+
+export interface ContactView {
+  platform: string;
+  label: string;
+  display: string;
+  url: string | null;
+  isPreferred: boolean;
+  sensitive: boolean;
+}
+
+interface MatchBase {
+  matchId: string;
+  kind: MatchKind;
+  /**
+   * Whose Wrapped card describes the other person: both (mutual), only mine,
+   * or only theirs (a one-way match seen by the person their card describes).
+   */
+  fit: "both" | "mine" | "theirs";
+  score: number;
+  checks: MatchCheck[];
+  myCard: TwinCard;
+}
+
+export type StatusView =
+  | { state: "none" }
+  | { state: "searching"; submittedAt: string; autoReveal: boolean; myCard: TwinCard }
+  | (MatchBase & { state: "pending"; iAccepted: boolean; expiresAt: string })
+  | (MatchBase & {
+      state: "revealed";
+      code: string;
+      contacts: ContactView[];
+      note: string | null;
+      firstMessage: string;
+    });
+
+export async function getStatusView(userId: string): Promise<StatusView> {
+  const repo = getRepo();
+  const mine = await repo.getSubmissionByUser(userId);
+  if (!mine) return { state: "none" };
+
+  let match = await repo.getActiveMatchForUser(userId);
+  if (match?.status === "pending" && new Date(match.expiresAt).getTime() < Date.now()) {
+    await closeMatch(match, "expired");
+    match = await repo.getActiveMatchForUser(userId);
+  }
+
+  if (!match) {
+    if (mine.status === "matched") {
+      // The other side deleted their data mid-match: go back to searching.
+      await repo.setSubmissionStatus(mine.id, "searching");
+      match = await runMatching(mine.id);
+    }
+    if (!match) {
+      return { state: "searching", submittedAt: mine.createdAt, autoReveal: mine.autoReveal, myCard: mine.twin };
+    }
+  }
+
+  const iAmA = match.userA === userId;
+  const other = await repo.getSubmission(iAmA ? match.subB : match.subA);
+  if (!other) return { state: "searching", submittedAt: mine.createdAt, autoReveal: mine.autoReveal, myCard: mine.twin };
+
+  const fit: MatchBase["fit"] =
+    match.kind === "mutual" ? "both" : compareDirection(other.self, mine.twin).hardPass ? "mine" : "theirs";
+  // The card that links the two of us. In a one-way match my own card may point
+  // to someone else, so the checks and first message come from theirs; its facts
+  // describe me, so nothing new about them is revealed.
+  const linkingCard = fit === "theirs" ? other.twin : mine.twin;
+  const base: MatchBase = {
+    matchId: match.id,
+    kind: match.kind,
+    fit,
+    score: match.score,
+    checks: fit === "theirs" ? buildChecks(other.twin, mine, false) : buildChecks(mine.twin, other, fit === "both"),
+    myCard: mine.twin,
+  };
+
+  if (match.status === "pending") {
+    return { ...base, state: "pending", iAccepted: iAmA ? match.aAccepted : match.bAccepted, expiresAt: match.expiresAt };
+  }
+
+  const contacts = (await repo.getContacts(other.userId))
+    .sort((a, b) => Number(b.isPreferred) - Number(a.isPreferred))
+    .map((c) => ({
+      platform: c.platform,
+      label: PLATFORMS[c.platform].label,
+      display: contactDisplay(c),
+      url: contactUrl(c),
+      isPreferred: c.isPreferred,
+      sensitive: Boolean(PLATFORMS[c.platform].sensitive),
+    }));
+
+  return {
+    ...base,
+    state: "revealed",
+    code: match.code,
+    contacts,
+    note: other.contactNote,
+    firstMessage: buildFirstMessage(linkingCard, match.code, APP_NAME),
+  };
+}
+
+// ---------------------------------------------------------------- match actions
+
+async function loadOwnMatch(userId: string, matchId: string): Promise<Match | null> {
+  const match = await getRepo().getMatch(matchId);
+  return match && (match.userA === userId || match.userB === userId) ? match : null;
+}
+
+export async function acceptMatch(userId: string, matchId: string): Promise<Result> {
+  const match = await loadOwnMatch(userId, matchId);
+  if (!match || match.status !== "pending") return { ok: false, error: "This match is no longer available." };
+  if (new Date(match.expiresAt).getTime() < Date.now()) {
+    await closeMatch(match, "expired");
+    return { ok: false, error: "This match expired." };
+  }
+  const iAmA = match.userA === userId;
+  const aAccepted = iAmA ? true : match.aAccepted;
+  const bAccepted = iAmA ? match.bAccepted : true;
+  await getRepo().updateMatch(match.id, {
+    aAccepted,
+    bAccepted,
+    ...(aAccepted && bAccepted ? { status: "revealed" as const } : {}),
+  });
+  return { ok: true };
+}
+
+/** "Not interested" on a pending match, or "Unmatch" on a revealed one. The other side is never told. */
+export async function declineMatch(userId: string, matchId: string): Promise<Result> {
+  const match = await loadOwnMatch(userId, matchId);
+  if (!match || (match.status !== "pending" && match.status !== "revealed")) {
+    return { ok: false, error: "This match is no longer available." };
+  }
+  await closeMatch(match, "declined");
+  return { ok: true };
+}
+
+export async function reportMatch(userId: string, matchId: string, reason: string): Promise<Result> {
+  const match = await loadOwnMatch(userId, matchId);
+  if (!match) return { ok: false, error: "This match is no longer available." };
+  await getRepo().insertReport(match.id, userId, reason.slice(0, 500));
+  if (match.status === "pending" || match.status === "revealed") await closeMatch(match, "reported");
+  return { ok: true };
+}
+
+export async function giveFeedback(userId: string, matchId: string, wasTwin: boolean): Promise<Result> {
+  const match = await loadOwnMatch(userId, matchId);
+  if (!match) return { ok: false, error: "This match is no longer available." };
+  await getRepo().upsertFeedback(match.id, userId, wasTwin);
+  return { ok: true };
+}
+
+export async function deleteUserData(userId: string): Promise<void> {
+  const repo = getRepo();
+  const match = await repo.getActiveMatchForUser(userId);
+  const partnerSub = match ? (match.userA === userId ? match.subB : match.subA) : null;
+  await repo.deleteUser(userId);
+  if (partnerSub) {
+    await repo.setSubmissionStatus(partnerSub, "searching");
+    await runMatching(partnerSub);
+  }
+}
+
+export async function hasSubmission(userId: string): Promise<boolean> {
+  return Boolean(await getRepo().getSubmissionByUser(userId));
+}
+
+// ---------------------------------------------------------------- demo only
+
+/** Demo mode: create the twin that the user's card describes, so they can see a match. */
+export async function simulateTwin(userId: string): Promise<Result> {
+  const repo = getRepo();
+  const mine = await repo.getSubmissionByUser(userId);
+  if (!mine) return { ok: false, error: "Submit your twin card first." };
+  if (mine.status !== "searching") return { ok: false, error: "You already have a match." };
+
+  const twinUserId = `demo-twin-${mine.id.slice(0, 8)}-${Date.now()}`;
+  await repo.replaceContacts(twinUserId, [
+    { platform: "instagram", handle: "your.audio.twin", isPreferred: true },
+    { platform: "discord", handle: "audiotwin", isPreferred: false },
+  ]);
+  const created: Submission = await repo.insertSubmission({
+    userId: twinUserId,
+    self: {
+      age: mine.twin.age,
+      sign: mine.twin.sign,
+      city: mine.twin.city,
+      joinYear: mine.twin.joinYear,
+      joinMonth: mine.twin.joinMonth,
+      listenTime: mine.twin.listenTime,
+    },
+    twin: {
+      ...mine.twin,
+      age: mine.self.age,
+      sign: mine.self.sign,
+      city: mine.self.city,
+      joinYear: mine.self.joinYear,
+      joinMonth: mine.self.joinMonth,
+      listenTime: mine.self.listenTime,
+    },
+    editedFields: [],
+    autoReveal: true,
+    contactNote: "DM me on Insta, I check it way more 🎧",
+    ocrRaw: null,
+  });
+  await runMatching(created.id);
+  return { ok: true };
+}

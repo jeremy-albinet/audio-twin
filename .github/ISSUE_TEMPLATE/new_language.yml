@@ -1,0 +1,26 @@
+name: Wrapped in another language
+description: The card isn't read well in your language
+labels: [ocr, language]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        To support a language we need the exact wording on the cards. **Don't upload the screenshot.**
+        Retype the text and replace every personal value (city, age, sign, artists, songs, numbers) with made-up ones.
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      placeholder: Spanish
+    validations:
+      required: true
+  - type: textarea
+    id: location
+    attributes:
+      label: Location card text (made-up values)
+      render: text
+  - type: textarea
+    id: connection
+    attributes:
+      label: Connection card text (made-up values)
+      render: text

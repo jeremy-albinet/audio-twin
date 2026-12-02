@@ -1,0 +1,35 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Please don't paste or attach a real Wrapped card**: it shows someone's age, sign and city.
+        Retype any card text with made-up values instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to /find
+        2. Upload ...
+        3. See ...
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Live site or local demo mode? Browser and phone/desktop?
+      placeholder: Live site, Safari on iPhone
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown at the top left of the page, e.g. v0.2.2

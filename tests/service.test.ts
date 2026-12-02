@@ -1,0 +1,192 @@
+// End-to-end service flows against the in-memory (demo) repo.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SubmissionInput } from "@/lib/validation";
+import {
+  acceptMatch,
+  createSubmission,
+  declineMatch,
+  deleteUserData,
+  getStatusView,
+} from "@/server/service";
+
+const BRUSSELS = 2800866;
+const ISTANBUL = 745044;
+
+const OCR_YOU = `Your audio twin is close to
+Brussels, Belgium
+Age Star sign
+26 Gemini
+Usually listens Joined Spotify
+Afternoon June 2019
+You two hop from Paper Moths to Velvet Coast without missing a beat. Your listening ages are
+both in the 30s. And you share Shoegaze as a top genre.`;
+
+const OCR_TWIN = `Your audio twin is close to
+Istanbul, Türkiye
+Age Star sign
+25 Sagittarius
+Usually listens Joined Spotify
+Evening October 2015
+You two hop from Paper Moths to Velvet Coast without missing a beat. Your listening ages are
+both in the 30s. And you share Shoegaze as a top genre.`;
+
+const shared = {
+  artistA: "Paper Moths",
+  artistB: "Velvet Coast",
+  genre: "Shoegaze",
+  listeningAgeDecade: 30,
+  sharedArtistCount: null,
+  songTitle: null,
+  songArtist: null,
+  songPlays: null,
+  lang: "en",
+};
+
+function you(autoReveal: boolean): SubmissionInput {
+  return {
+    ocrText: OCR_YOU,
+    twin: { cityId: BRUSSELS, age: 26, sign: "gemini", listenTime: "afternoon", joinYear: 2019, joinMonth: 6, ...shared },
+    self: { birthDate: "2001-11-28", sign: "sagittarius", cityId: ISTANBUL, joinYear: 2015, joinMonth: 10, listenTime: "evening" },
+    contacts: [{ platform: "instagram", handle: "@you.test", isPreferred: true }],
+    contactNote: null,
+    autoRevealConsent: autoReveal,
+    privacyConsent: true,
+  };
+}
+
+function twin(autoReveal: boolean): SubmissionInput {
+  return {
+    ocrText: OCR_TWIN,
+    twin: { cityId: ISTANBUL, age: 25, sign: "sagittarius", listenTime: "evening", joinYear: 2015, joinMonth: 10, ...shared },
+    self: { birthDate: "2000-06-02", sign: "gemini", cityId: BRUSSELS, joinYear: 2019, joinMonth: 6, listenTime: "afternoon" },
+    contacts: [{ platform: "discord", handle: "twin_test", isPreferred: true }],
+    contactNote: "hi!",
+    autoRevealConsent: autoReveal,
+    privacyConsent: true,
+  };
+}
+
+beforeEach(() => {
+  const store = (globalThis as { __twinFinderMemory?: Record<string, unknown> }).__twinFinderMemory;
+  if (store) {
+    (store.submissions as Map<string, unknown>).clear();
+    (store.contacts as Map<string, unknown>).clear();
+    (store.matches as Map<string, unknown>).clear();
+    (store.feedback as Map<string, unknown>).clear();
+    store.reports = [];
+  }
+});
+
+describe("matching service (demo store)", () => {
+  it("waits while the twin hasn't signed up", async () => {
+    expect(await createSubmission("demo-alex", you(true))).toEqual({ ok: true });
+    expect((await getStatusView("demo-alex")).state).toBe("searching");
+  });
+
+  it("refuses a second submission", async () => {
+    await createSubmission("demo-alex", you(true));
+    expect((await createSubmission("demo-alex", you(true))).ok).toBe(false);
+  });
+
+  it("reveals a strong mutual match immediately when both consented", async () => {
+    await createSubmission("demo-alex", you(true));
+    await createSubmission("demo-sam", twin(true));
+
+    const alex = await getStatusView("demo-alex");
+    const sam = await getStatusView("demo-sam");
+    expect(alex.state).toBe("revealed");
+    expect(sam.state).toBe("revealed");
+    if (alex.state !== "revealed" || sam.state !== "revealed") return;
+    expect(alex.score).toBe(100);
+    expect(alex.code).toBe(sam.code);
+    expect(alex.contacts.map((c) => c.display)).toEqual(["twin_test"]);
+    expect(sam.contacts.map((c) => c.display)).toEqual(["@you.test"]);
+    expect(alex.note).toBe("hi!");
+  });
+
+  it("asks both to accept when one didn't consent to auto-reveal", async () => {
+    await createSubmission("demo-alex", you(true));
+    await createSubmission("demo-sam", twin(false));
+
+    const pending = await getStatusView("demo-alex");
+    expect(pending.state).toBe("pending");
+    if (pending.state !== "pending") return;
+    // No contacts leak while pending.
+    expect(JSON.stringify(pending)).not.toContain("twin_test");
+
+    await acceptMatch("demo-alex", pending.matchId);
+    const waiting = await getStatusView("demo-alex");
+    expect(waiting.state === "pending" && waiting.iAccepted).toBe(true);
+
+    await acceptMatch("demo-sam", pending.matchId);
+    expect((await getStatusView("demo-alex")).state).toBe("revealed");
+  });
+
+  it("turns auto-reveal off when the twin card was typed in by hand", async () => {
+    await createSubmission("demo-alex", { ...you(true), ocrText: "" });
+    await createSubmission("demo-sam", twin(true));
+    expect((await getStatusView("demo-sam")).state).toBe("pending");
+  });
+
+  it("sends both back to searching after a decline, and never rematches the pair", async () => {
+    await createSubmission("demo-alex", you(false));
+    await createSubmission("demo-sam", twin(false));
+    const view = await getStatusView("demo-sam");
+    if (view.state !== "pending") throw new Error("expected pending");
+
+    await declineMatch("demo-sam", view.matchId);
+    expect((await getStatusView("demo-alex")).state).toBe("searching");
+    expect((await getStatusView("demo-sam")).state).toBe("searching");
+  });
+
+  it("explains a one-way match to the person whose own card points elsewhere", async () => {
+    await createSubmission("demo-alex", you(false));
+    // Sam fits Alex's card (age, sign, city and join date), but Sam's own card is about someone else.
+    await createSubmission("demo-sam", { ...twin(false), twin: { ...twin(false).twin, age: 40 } });
+
+    const alex = await getStatusView("demo-alex");
+    const sam = await getStatusView("demo-sam");
+    if (alex.state !== "pending" || sam.state !== "pending") throw new Error("expected pending");
+    expect(alex.kind).toBe("one_way");
+    expect(alex.fit).toBe("mine");
+    expect(sam.fit).toBe("theirs");
+    // Sam sees how they fit Alex's card, not a row of misses from their own card.
+    expect(sam.checks.length).toBeGreaterThan(0);
+    expect(sam.checks.every((c) => c.ok)).toBe(true);
+    // Connection-card facts mean nothing when the cards describe different pairs.
+    expect(alex.checks.map((c) => c.label)).not.toContain("Artist path");
+    expect(sam.checks.map((c) => c.label)).not.toContain("Artist path");
+  });
+
+  it("won't accept a match after it expired, and frees both sides", async () => {
+    await createSubmission("demo-alex", you(false));
+    await createSubmission("demo-sam", twin(false));
+    const view = await getStatusView("demo-alex");
+    if (view.state !== "pending") throw new Error("expected pending");
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 15 * 24 * 60 * 60 * 1000);
+      expect((await acceptMatch("demo-alex", view.matchId)).ok).toBe(false);
+      expect((await getStatusView("demo-sam")).state).toBe("searching");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("frees the partner when a user deletes their data", async () => {
+    await createSubmission("demo-alex", you(true));
+    await createSubmission("demo-sam", twin(true));
+    await deleteUserData("demo-sam");
+    expect((await getStatusView("demo-sam")).state).toBe("none");
+    expect((await getStatusView("demo-alex")).state).toBe("searching");
+  });
+
+  it("rejects an invalid contact handle", async () => {
+    const result = await createSubmission("demo-alex", {
+      ...you(true),
+      contacts: [{ platform: "x", handle: "way_too_long_for_x_handles", isPreferred: true }],
+    });
+    expect(result.ok).toBe(false);
+  });
+});

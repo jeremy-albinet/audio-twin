@@ -1,0 +1,273 @@
+import "server-only";
+import type { Contact, Platform } from "@/lib/contacts";
+import { countryName } from "@/lib/country";
+import { createSupabaseAdminClient } from "@/lib/supabase/server";
+import type { City, ListenTime, Match, Sign, Submission } from "@/lib/types";
+import type { MatchPatch, NewMatch, NewSubmission, Repo } from "./types";
+
+// All access goes through the service-role client, after the server has
+// authorised the user. RLS (supabase/migrations) blocks direct client access.
+const db = () => createSupabaseAdminClient();
+
+type Row = Record<string, unknown>;
+
+function check<T>(result: { data: T; error: { message: string } | null }): T {
+  if (result.error) throw new Error(`Database error: ${result.error.message}`);
+  return result.data;
+}
+
+/** Like check(), for list queries: no error means a (possibly empty) array. */
+function rowsOf<T>(result: { data: T[] | null; error: { message: string } | null }): T[] {
+  return check(result) ?? [];
+}
+
+function cityFrom(row: Row, prefix: "self" | "twin"): City {
+  const country = String(row[`${prefix}_country`]);
+  return {
+    id: Number(row[`${prefix}_city_id`]),
+    name: String(row[`${prefix}_city_name`]),
+    country,
+    countryName: countryName(country),
+    lat: Number(row[`${prefix}_lat`]),
+    lng: Number(row[`${prefix}_lng`]),
+  };
+}
+
+function cityTo(city: City, prefix: "self" | "twin"): Row {
+  return {
+    [`${prefix}_city_id`]: city.id,
+    [`${prefix}_city_name`]: city.name,
+    [`${prefix}_country`]: city.country,
+    [`${prefix}_lat`]: city.lat,
+    [`${prefix}_lng`]: city.lng,
+  };
+}
+
+const n = (value: unknown) => (value === null || value === undefined ? null : Number(value));
+const s = (value: unknown) => (value === null || value === undefined ? null : String(value));
+
+function toSubmission(row: Row): Submission {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    self: {
+      age: Number(row.self_age),
+      sign: row.self_sign as Sign,
+      city: cityFrom(row, "self"),
+      joinYear: n(row.self_join_year),
+      joinMonth: n(row.self_join_month),
+      listenTime: s(row.self_listen_time) as ListenTime | null,
+    },
+    twin: {
+      city: cityFrom(row, "twin"),
+      age: Number(row.twin_age),
+      sign: row.twin_sign as Sign,
+      listenTime: s(row.twin_listen_time) as ListenTime | null,
+      joinYear: n(row.twin_join_year),
+      joinMonth: n(row.twin_join_month),
+      artistA: s(row.artist_a),
+      artistB: s(row.artist_b),
+      genre: s(row.genre),
+      listeningAgeDecade: n(row.listening_age_decade),
+      sharedArtistCount: n(row.shared_artist_count),
+      songTitle: s(row.song_title),
+      songArtist: s(row.song_artist),
+      songPlays: n(row.song_plays),
+      lang: s(row.card_lang) ?? "en",
+    },
+    editedFields: (row.edited_fields as string[] | null) ?? [],
+    autoReveal: Boolean(row.auto_reveal),
+    status: row.status as Submission["status"],
+    contactNote: s(row.contact_note),
+    createdAt: String(row.created_at),
+  };
+}
+
+function toMatch(row: Row): Match {
+  return {
+    id: String(row.id),
+    subA: String(row.sub_a),
+    subB: String(row.sub_b),
+    userA: String(row.user_a),
+    userB: String(row.user_b),
+    score: Number(row.score),
+    kind: row.kind as Match["kind"],
+    code: String(row.code),
+    status: row.status as Match["status"],
+    aAccepted: Boolean(row.a_accepted),
+    bAccepted: Boolean(row.b_accepted),
+    createdAt: String(row.created_at),
+    expiresAt: String(row.expires_at),
+  };
+}
+
+export const supabaseRepo: Repo = {
+  async getSubmissionByUser(userId) {
+    const row = check(await db().from("submissions").select("*").eq("user_id", userId).maybeSingle());
+    return row ? toSubmission(row) : null;
+  },
+
+  async getSubmission(id) {
+    const row = check(await db().from("submissions").select("*").eq("id", id).maybeSingle());
+    return row ? toSubmission(row) : null;
+  },
+
+  async insertSubmission(input: NewSubmission) {
+    const row = check(
+      await db()
+        .from("submissions")
+        .insert({
+          user_id: input.userId,
+          self_age: input.self.age,
+          self_sign: input.self.sign,
+          ...cityTo(input.self.city, "self"),
+          self_join_year: input.self.joinYear,
+          self_join_month: input.self.joinMonth,
+          self_listen_time: input.self.listenTime,
+          twin_age: input.twin.age,
+          twin_sign: input.twin.sign,
+          ...cityTo(input.twin.city, "twin"),
+          twin_join_year: input.twin.joinYear,
+          twin_join_month: input.twin.joinMonth,
+          twin_listen_time: input.twin.listenTime,
+          artist_a: input.twin.artistA,
+          artist_b: input.twin.artistB,
+          genre: input.twin.genre,
+          listening_age_decade: input.twin.listeningAgeDecade,
+          shared_artist_count: input.twin.sharedArtistCount,
+          song_title: input.twin.songTitle,
+          song_artist: input.twin.songArtist,
+          song_plays: input.twin.songPlays,
+          card_lang: input.twin.lang,
+          contact_note: input.contactNote,
+          ocr_raw: input.ocrRaw,
+          edited_fields: input.editedFields,
+          auto_reveal: input.autoReveal,
+        })
+        .select("*")
+        .single(),
+    );
+    return toSubmission(row);
+  },
+
+  async setSubmissionStatus(id, status) {
+    check(await db().from("submissions").update({ status, updated_at: new Date().toISOString() }).eq("id", id));
+  },
+
+  async transitionSubmission(id, from, to) {
+    const rows = rowsOf(
+      await db()
+        .from("submissions")
+        .update({ status: to, updated_at: new Date().toISOString() })
+        .eq("id", id)
+        .eq("status", from)
+        .select("id"),
+    );
+    return rows.length === 1;
+  },
+
+  async findCandidates(subject) {
+    // Values are validated ints and sign enums, so interpolating them is safe.
+    const filter = [
+      `and(self_age.eq.${subject.twin.age},self_sign.eq.${subject.twin.sign})`,
+      `and(twin_age.eq.${subject.self.age},twin_sign.eq.${subject.self.sign})`,
+    ].join(",");
+    const rows = rowsOf(
+      await db()
+        .from("submissions")
+        .select("*")
+        .eq("status", "searching")
+        .neq("user_id", subject.userId)
+        .or(filter)
+        .limit(500),
+    );
+    return rows.map(toSubmission);
+  },
+
+  async getContacts(userId) {
+    const rows = rowsOf(
+      await db().from("contacts").select("platform, handle, is_preferred").eq("user_id", userId).order("created_at"),
+    );
+    return rows.map((r) => ({ platform: r.platform as Platform, handle: r.handle, isPreferred: r.is_preferred }));
+  },
+
+  async replaceContacts(userId, contacts: Contact[]) {
+    check(await db().from("contacts").delete().eq("user_id", userId));
+    if (contacts.length === 0) return;
+    check(
+      await db()
+        .from("contacts")
+        .insert(contacts.map((c) => ({ user_id: userId, platform: c.platform, handle: c.handle, is_preferred: c.isPreferred }))),
+    );
+  },
+
+  async insertMatch(input: NewMatch) {
+    const row = check(
+      await db()
+        .from("matches")
+        .insert({
+          sub_a: input.subA,
+          sub_b: input.subB,
+          user_a: input.userA,
+          user_b: input.userB,
+          score: input.score,
+          kind: input.kind,
+          code: input.code,
+          status: input.status,
+          a_accepted: input.aAccepted,
+          b_accepted: input.bAccepted,
+          expires_at: input.expiresAt,
+        })
+        .select("*")
+        .single(),
+    );
+    return toMatch(row);
+  },
+
+  async getMatch(id) {
+    const row = check(await db().from("matches").select("*").eq("id", id).maybeSingle());
+    return row ? toMatch(row) : null;
+  },
+
+  async getActiveMatchForUser(userId) {
+    const rows = rowsOf(
+      await db()
+        .from("matches")
+        .select("*")
+        .or(`user_a.eq.${userId},user_b.eq.${userId}`)
+        .in("status", ["pending", "revealed"])
+        .order("created_at", { ascending: false })
+        .limit(1),
+    );
+    return rows[0] ? toMatch(rows[0]) : null;
+  },
+
+  async updateMatch(id, patch: MatchPatch) {
+    const row: Row = {};
+    if (patch.status !== undefined) row.status = patch.status;
+    if (patch.aAccepted !== undefined) row.a_accepted = patch.aAccepted;
+    if (patch.bAccepted !== undefined) row.b_accepted = patch.bAccepted;
+    check(await db().from("matches").update(row).eq("id", id));
+  },
+
+  async pastPartnerIds(submissionId) {
+    const rows = rowsOf(
+      await db().from("matches").select("sub_a, sub_b").or(`sub_a.eq.${submissionId},sub_b.eq.${submissionId}`),
+    );
+    return rows.map((r) => (r.sub_a === submissionId ? r.sub_b : r.sub_a));
+  },
+
+  async insertReport(matchId, reporterId, reason) {
+    check(await db().from("reports").insert({ match_id: matchId, reporter_id: reporterId, reason }));
+  },
+
+  async upsertFeedback(matchId, userId, wasTwin) {
+    check(await db().from("feedback").upsert({ match_id: matchId, user_id: userId, was_twin: wasTwin }));
+  },
+
+  async deleteUser(userId) {
+    // Deleting the auth user cascades to every table (see the migration).
+    const { error } = await db().auth.admin.deleteUser(userId);
+    if (error) throw new Error(`Could not delete user: ${error.message}`);
+  },
+};

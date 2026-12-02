@@ -1,0 +1,85 @@
+"use server";
+
+import { refresh } from "next/cache";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { isDemoMode, isSupabaseConfigured } from "@/lib/env";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { submissionSchema } from "@/lib/validation";
+import { DEMO_COOKIE, DEMO_USERS, requireUser, safeNext } from "@/server/auth";
+import * as service from "@/server/service";
+
+export type ActionResult = { ok: true } | { ok: false; error: string };
+
+export async function submitTwinAction(payload: unknown): Promise<ActionResult> {
+  const user = await requireUser("/find");
+  const parsed = submissionSchema.safeParse(payload);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Some details are missing." };
+  }
+  try {
+    return await service.createSubmission(user.id, parsed.data);
+  } catch (error) {
+    console.error(error);
+    return { ok: false, error: "Something went wrong saving your details. Please try again." };
+  }
+}
+
+function matchIdFrom(formData: FormData): string {
+  return String(formData.get("matchId") ?? "");
+}
+
+export async function acceptMatchAction(formData: FormData): Promise<void> {
+  const user = await requireUser("/status");
+  await service.acceptMatch(user.id, matchIdFrom(formData));
+  refresh();
+}
+
+export async function declineMatchAction(formData: FormData): Promise<void> {
+  const user = await requireUser("/status");
+  await service.declineMatch(user.id, matchIdFrom(formData));
+  refresh();
+}
+
+export async function reportMatchAction(formData: FormData): Promise<void> {
+  const user = await requireUser("/status");
+  const reason = String(formData.get("reason") ?? "").trim() || "Not my twin";
+  await service.reportMatch(user.id, matchIdFrom(formData), reason);
+  refresh();
+}
+
+export async function feedbackAction(formData: FormData): Promise<void> {
+  const user = await requireUser("/status");
+  await service.giveFeedback(user.id, matchIdFrom(formData), formData.get("wasTwin") === "yes");
+}
+
+export async function deleteMyDataAction(): Promise<void> {
+  const user = await requireUser("/settings");
+  await service.deleteUserData(user.id);
+  await signOutAction();
+}
+
+export async function signOutAction(): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const supabase = await createSupabaseServerClient();
+    await supabase.auth.signOut();
+  } else {
+    (await cookies()).delete(DEMO_COOKIE);
+  }
+  redirect("/");
+}
+
+export async function demoSignInAction(formData: FormData): Promise<void> {
+  if (!isDemoMode()) redirect("/signin");
+  const id = String(formData.get("user") ?? "");
+  if (!(DEMO_USERS as readonly string[]).includes(id)) redirect("/signin");
+  (await cookies()).set(DEMO_COOKIE, id, { httpOnly: true, sameSite: "lax", path: "/" });
+  redirect(safeNext(String(formData.get("next") ?? "")));
+}
+
+export async function simulateTwinAction(): Promise<void> {
+  if (!isDemoMode()) return;
+  const user = await requireUser("/status");
+  await service.simulateTwin(user.id);
+  refresh();
+}
