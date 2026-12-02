@@ -38,6 +38,8 @@ export function listenTimeFit(a: ListenTime, b: ListenTime): number {
 
 interface DirectionResult {
   hardPass: boolean;
+  /** Both sides gave a join date (when known, hardPass requires it to match). */
+  joinKnown: boolean;
   /** Both sides gave a join date and it matched. */
   joinConfirmed: boolean;
   distanceKm: number;
@@ -55,7 +57,7 @@ export function compareDirection(self: SelfDetails, card: TwinCard): DirectionRe
   const location = km <= 25 ? 1 : km <= 100 ? 0.5 : 0;
   const listenTime = self.listenTime && card.listenTime ? listenTimeFit(self.listenTime, card.listenTime) : null;
 
-  return { hardPass, joinConfirmed: joinEqual, distanceKm: km, location, listenTime };
+  return { hardPass, joinKnown, joinConfirmed: joinEqual, distanceKm: km, location, listenTime };
 }
 
 interface SharedResult {
@@ -146,11 +148,15 @@ export function scorePair(a: Submission, b: Submission): PairScore | null {
     return { kind: "mutual", score: Math.min(directionScore(bFitsA, true), directionScore(aFitsB, true)) };
   }
 
-  // One-way: only one card describes the other person. The other card is about
-  // someone else, so shared signals mean nothing; and age + sign + city alone is
-  // too common, so the join date must be confirmed.
+  // One-way: only one card describes the other person. Spotify twins often
+  // aren't mutual (A's twin is B, B's twin is C), so this is common. The other
+  // card is about someone else, so shared signals mean nothing. Age + sign alone
+  // is too common, so it needs backing: a confirmed join date, or, when the
+  // person left theirs blank, the same city (a join date that differs already
+  // failed hardPass). One-way matches always wait for both people to say yes.
   const oneWay = bFitsA.hardPass ? bFitsA : aFitsB.hardPass ? aFitsB : null;
-  if (!oneWay || !oneWay.joinConfirmed) return null;
+  if (!oneWay) return null;
+  if (!oneWay.joinConfirmed && !(!oneWay.joinKnown && oneWay.location === 1)) return null;
   return { kind: "one_way", score: directionScore(oneWay, false) };
 }
 
@@ -209,8 +215,10 @@ export function buildChecks(viewerCard: TwinCard, other: Submission, includeShar
     { label: "Star sign", value: signLabel(viewerCard.sign), ok: other.self.sign === viewerCard.sign },
   ];
   const joined = joinLabel(viewerCard.joinYear, viewerCard.joinMonth);
-  if (joined && other.self.joinYear !== null) {
-    checks.push({ label: "Joined", value: joined, ok: fit.joinConfirmed });
+  if (joined) {
+    // Shown even when they didn't give theirs, so the person can check it's really them.
+    const value = other.self.joinYear === null ? `${joined} (not confirmed)` : joined;
+    checks.push({ label: "Joined", value, ok: fit.joinConfirmed });
   }
   if (viewerCard.listenTime && fit.listenTime !== null) {
     checks.push({ label: "Usually listens", value: listenTimeLabel(viewerCard.listenTime), ok: fit.listenTime === 1 });
