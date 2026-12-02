@@ -11,6 +11,7 @@ import {
   getContactsView,
   getStatusView,
   rematchSearching,
+  resetPageCheckLimits,
   updateContacts,
   updateSelfDetails,
 } from "@/server/service";
@@ -77,6 +78,7 @@ function twin(autoReveal: boolean): SubmissionInput {
 }
 
 beforeEach(() => {
+  resetPageCheckLimits();
   const store = (globalThis as { __twinFinderMemory?: Record<string, unknown> }).__twinFinderMemory;
   if (store) {
     (store.submissions as Map<string, unknown>).clear();
@@ -364,6 +366,23 @@ describe("matching service (demo store)", () => {
     expect(alex.note).toBe("new note");
     expect((await getContactsView("demo-sam"))?.contacts).toHaveLength(2);
     expect((await updateContacts("demo-sam", { contacts: [{ platform: "x", handle: "way_too_long_for_x_handles", isPreferred: true }], contactNote: null })).ok).toBe(false);
+  });
+
+  it("doesn't look for the twin again on every refresh", async () => {
+    await createSubmission("demo-alex", you(false));
+    await getStatusView("demo-alex");
+    const repo = getRepo();
+    const findCandidates = vi.spyOn(repo, "findCandidates");
+    try {
+      await getStatusView("demo-alex");
+      await getStatusView("demo-alex");
+      expect(findCandidates).not.toHaveBeenCalled();
+      // A twin signing up is still matched straight away, by their own sign-up.
+      await createSubmission("demo-sam", twin(false));
+      expect((await getStatusView("demo-alex")).state).toBe("pending");
+    } finally {
+      findCandidates.mockRestore();
+    }
   });
 
   it("rejects an invalid contact handle", async () => {
