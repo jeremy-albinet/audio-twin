@@ -5,8 +5,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { isDemoMode, isSupabaseConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { selfUpdateSchema, submissionSchema } from "@/lib/validation";
-import { DEMO_COOKIE, DEMO_USERS, requireUser, safeNext } from "@/server/auth";
+import { contactsUpdateSchema, selfUpdateSchema, submissionSchema } from "@/lib/validation";
+import { DEMO_COOKIE, DEMO_USERS, requireAdmin, requireUser, safeNext } from "@/server/auth";
 import * as closest from "@/server/closest";
 import * as service from "@/server/service";
 
@@ -42,6 +42,22 @@ export async function updateDetailsAction(payload: unknown): Promise<ActionResul
   } catch (error) {
     console.error(error);
     return { ok: false, error: "Something went wrong saving your details. Please try again." };
+  }
+}
+
+export async function updateContactsAction(payload: unknown): Promise<ActionResult> {
+  const user = await requireUser("/settings", STRICT);
+  const parsed = contactsUpdateSchema.safeParse(payload);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Some details are missing." };
+  }
+  try {
+    const result = await service.updateContacts(user.id, parsed.data);
+    if (result.ok) refresh();
+    return result;
+  } catch (error) {
+    console.error(error);
+    return { ok: false, error: "Something went wrong saving your contacts. Please try again." };
   }
 }
 
@@ -146,4 +162,14 @@ export async function reportClosestMatchAction(formData: FormData): Promise<void
   const reason = String(formData.get("reason") ?? "").trim() || "Reported";
   await closest.reportClosestMatch(user.id, matchIdFrom(formData), reason);
   refresh();
+}
+
+// ---------------------------------------------------------------- admin
+
+/** Admin: look for a match for everyone still searching (after a matching-rule change). */
+export async function rematchAction(): Promise<{ made: number }> {
+  await requireAdmin();
+  const made = await service.rematchSearching();
+  refresh();
+  return { made };
 }

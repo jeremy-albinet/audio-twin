@@ -167,24 +167,49 @@ export interface Candidate<T extends Submission = Submission> {
 }
 
 /**
- * Picks the one candidate to match `subject` with, or null when nothing is
- * good enough or the top two are too close to call.
+ * Everyone `subject` could be matched with, best first, leaving out people
+ * the subject's own card can't tell apart. When my card fits two people about
+ * equally, we can't know which one is my twin, so neither is picked. When
+ * several people's cards describe me, that's no doubt at all (one person can
+ * be the twin of many), so any of them will do.
  */
-export function pickBestCandidate<T extends Submission>(subject: Submission, pool: T[]): Candidate<T> | null {
-  const ranked = pool
-    .flatMap((submission) => {
-      const result = scorePair(subject, submission);
-      return result && result.score >= POSSIBLE_MATCH_SCORE ? [{ submission, ...result }] : [];
-    })
-    .sort((x, y) => rank(y) - rank(x));
-
-  const [best, second] = ranked;
-  if (!best) return null;
-  if (second && second.kind === best.kind && best.score - second.score < AMBIGUITY_MARGIN) return null;
-  return best;
+export function rankCandidates<T extends Submission>(subject: Submission, pool: T[]): Candidate<T>[] {
+  const scored = pool.flatMap((submission) => {
+    const result = scorePair(subject, submission);
+    if (!result || result.score < POSSIBLE_MATCH_SCORE) return [];
+    const fitsMyCard = compareDirection(submission.self, subject.twin).hardPass;
+    return [{ submission, ...result, fitsMyCard }];
+  });
+  return scored
+    .filter(
+      (c) =>
+        !c.fitsMyCard ||
+        !scored.some(
+          (other) =>
+            other !== c && other.fitsMyCard && other.kind === c.kind && Math.abs(other.score - c.score) < AMBIGUITY_MARGIN,
+        ),
+    )
+    .sort((x, y) => rank(y) - rank(x))
+    .map(({ submission, kind, score }) => ({ submission, kind, score }));
 }
 
-function rank(candidate: { kind: MatchKind; score: number }): number {
+/** The one candidate to match `subject` with, or null when nothing is good enough or it's too close to call. */
+export function pickBestCandidate<T extends Submission>(subject: Submission, pool: T[]): Candidate<T> | null {
+  return rankCandidates(subject, pool)[0] ?? null;
+}
+
+/**
+ * Whether `candidate` would take `subject` too: `subject` is among the best
+ * the candidate can get, and the candidate's own card isn't torn between
+ * `subject` and someone else. `pool` is the candidate's candidates.
+ */
+export function acceptsMatch(candidate: Submission, subject: Submission, pool: Submission[]): boolean {
+  const ranked = rankCandidates(candidate, pool);
+  const mine = ranked.find((c) => c.submission.id === subject.id);
+  return Boolean(mine && rank(mine) === rank(ranked[0]));
+}
+
+export function rank(candidate: { kind: MatchKind; score: number }): number {
   return (candidate.kind === "mutual" ? 1000 : 0) + candidate.score;
 }
 

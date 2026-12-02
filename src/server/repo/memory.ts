@@ -101,6 +101,10 @@ export const memoryRepo: Repo = {
       .map(clone);
   },
 
+  async listSearchingSubmissions() {
+    return [...state.submissions.values()].filter((s) => s.status === "searching").map(clone);
+  },
+
   async setClosestOptIn(id, on) {
     const sub = state.submissions.get(id);
     if (sub) sub.closestOptIn = on;
@@ -176,6 +180,11 @@ export const memoryRepo: Repo = {
     state.contacts.set(userId, clone(contacts));
   },
 
+  async setContactNote(id, note) {
+    const sub = state.submissions.get(id);
+    if (sub) sub.contactNote = note;
+  },
+
   async insertMatch(input: NewMatch) {
     const match: Match = { ...input, id: randomUUID(), createdAt: new Date().toISOString() };
     state.matches.set(match.id, match);
@@ -197,6 +206,14 @@ export const memoryRepo: Repo = {
   async updateMatch(id, patch: MatchPatch) {
     const match = state.matches.get(id);
     if (match) Object.assign(match, patch);
+  },
+
+  async listOverdueMatches(now, limit) {
+    return [...state.matches.values()]
+      .filter((m) => m.status === "pending" && m.expiresAt < now)
+      .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
+      .slice(0, limit)
+      .map(clone);
   },
 
   async listRecentMatches(limit) {

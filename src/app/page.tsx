@@ -11,8 +11,8 @@ const STEPS = [
     body: "Your birthday, city and when you joined. That's what your twin's card says about you.",
   },
   {
-    title: "Meet when it's mutual",
-    body: "When your twin signs up too and both cards match, you see each other's handles. Nobody can browse or search.",
+    title: "Say hi when you both say yes",
+    body: "When your twin signs up too, we match you. Your handles are only ever shown to your match, never to anyone browsing.",
   },
 ];
 
@@ -60,7 +60,7 @@ export default function Home() {
         <div className="flex flex-col gap-2">
           <h2 className="display text-xl">Private by design</h2>
           <p className="text-sm leading-relaxed text-white/70">
-            Your twin only ever sees the handles you choose to share, and only after a mutual match. We keep your age
+            Your twin only ever sees the handles you choose to share, and only once you&rsquo;re matched. We keep your age
             and star sign, never your birthday, and you can delete everything with one tap.
           </p>
         </div>

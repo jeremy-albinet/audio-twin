@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { acceptMatchAction, closestOnAction, declineMatchAction, simulateTwinAction } from "@/app/actions";
+import { ConfirmForm } from "@/components/ConfirmForm";
 import { Loading } from "@/components/Loading";
 import { LogoMark } from "@/components/Logo";
 import { NotTwinTag } from "@/components/NotTwinTag";
@@ -95,14 +96,15 @@ async function Status() {
           <div className="glow-ring size-24 text-4xl" aria-hidden>
             👀
           </div>
-          <p className="text-lime">
+          <p className="text-lime">{view.fit === "both" ? "We think we found your audio twin" : "Possible match"}</p>
+          {/* A one-way score only covers location and listening time, so a percentage would overstate it. */}
+          <h1 className="display text-3xl">
             {view.fit === "both"
-              ? "We think we found your audio twin"
+              ? `${view.score}% match`
               : view.fit === "mine"
-                ? "Possible match"
-                : "You might be someone's audio twin"}
-          </p>
-          <h1 className="display text-3xl">{view.score}% match</h1>
+                ? "Could this be your twin?"
+                : "You might be their audio twin"}
+          </h1>
           <p className="text-sm text-white/70">
             {view.fit === "both"
               ? "Their details fit your card, and yours fit theirs."
@@ -115,7 +117,7 @@ async function Status() {
         <Checks checks={view.checks} />
         {view.iAccepted ? (
           <p className="card p-5 text-center text-sm text-white/80">
-            You said yes. Waiting for your twin. This match expires on{" "}
+            You said yes. Waiting for them to answer. This match expires on{" "}
             {new Date(view.expiresAt).toLocaleDateString("en-GB", { day: "numeric", month: "long" })} if they don&rsquo;t
             answer.
           </p>
@@ -125,10 +127,10 @@ async function Status() {
               <input type="hidden" name="matchId" value={view.matchId} />
               <button className="pill pill-primary w-full text-lg">Yes, reveal us</button>
             </form>
-            <form action={declineMatchAction}>
+            <ConfirmForm action={declineMatchAction} message="Not interested? You won't be matched with this person again.">
               <input type="hidden" name="matchId" value={view.matchId} />
               <button className="pill pill-ghost w-full">Not interested</button>
-            </form>
+            </ConfirmForm>
           </div>
         )}
         {view.closest.on && <ClosestEntry closest={view.closest} />}

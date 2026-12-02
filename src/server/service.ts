@@ -11,6 +11,7 @@ import {
 import { CLOSEST_MIN_AGE } from "@/lib/closest";
 import { contactDisplay, contactUrl, normalizeHandle, PLATFORMS, type Contact } from "@/lib/contacts";
 import {
+  acceptsMatch,
   buildChecks,
   buildFirstMessage,
   compareDirection,
@@ -30,7 +31,7 @@ import type {
   SubmissionStatus,
   TwinCard,
 } from "@/lib/types";
-import type { SelfUpdateInput, SubmissionInput } from "@/lib/validation";
+import type { ContactsUpdateInput, SelfUpdateInput, SubmissionInput } from "@/lib/validation";
 import { ageAt, parseBirthDate } from "@/lib/zodiac";
 import { getClosestSummary, type ClosestSummary } from "./closest";
 import { getRepo } from "./repo";
@@ -160,6 +161,37 @@ export async function updateSelfDetails(userId: string, input: SelfUpdateInput):
   return { ok: true };
 }
 
+// ---------------------------------------------------------------- your contacts
+
+export interface ContactsView {
+  contacts: Contact[];
+  note: string | null;
+}
+
+export async function getContactsView(userId: string): Promise<ContactsView | null> {
+  const repo = getRepo();
+  const mine = await repo.getSubmissionByUser(userId);
+  if (!mine) return null;
+  return { contacts: await repo.getContacts(userId), note: mine.contactNote };
+}
+
+/** Settings: change how your match reaches you. A match who can already see them sees the new ones. */
+export async function updateContacts(userId: string, input: ContactsUpdateInput): Promise<Result> {
+  const repo = getRepo();
+  const mine = await repo.getSubmissionByUser(userId);
+  if (!mine) return { ok: false, error: "Add your twin card first." };
+  const contacts: Contact[] = [];
+  for (const c of input.contacts) {
+    const handle = normalizeHandle(c.platform, c.handle);
+    if (!handle) return { ok: false, error: `That ${PLATFORMS[c.platform].label} handle doesn't look right.` };
+    contacts.push({ platform: c.platform, handle, isPreferred: c.isPreferred });
+  }
+  if (!contacts.some((c) => c.isPreferred)) contacts[0].isPreferred = true;
+  await repo.replaceContacts(userId, contacts);
+  await repo.setContactNote(mine.id, input.contactNote || null);
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------- matching
 
 /** Finds and records a match for one searching submission. Safe to call any time. */
@@ -168,12 +200,16 @@ export async function runMatching(submissionId: string): Promise<Match | null> {
   const subject = await repo.getSubmission(submissionId);
   if (!subject || subject.status !== "searching") return null;
 
-  const past = new Set(await repo.pastPartnerIds(subject.id));
-  let pool = (await repo.findCandidates(subject)).filter((c) => !past.has(c.id));
+  let pool = await candidatesFor(subject);
 
   while (pool.length > 0) {
     const best = pickBestCandidate(subject, pool);
     if (!best) return null;
+    // They must want me too: not torn between me and someone else, and nobody better for them.
+    if (!acceptsMatch(best.submission, subject, await candidatesFor(best.submission))) {
+      pool = pool.filter((c) => c.id !== best.submission.id);
+      continue;
+    }
     // Claim both sides atomically so two concurrent sign-ups can't grab the same twin.
     if (!(await repo.transitionSubmission(best.submission.id, "searching", "matched"))) {
       pool = pool.filter((c) => c.id !== best.submission.id);
@@ -202,6 +238,52 @@ export async function runMatching(submissionId: string): Promise<Match | null> {
     });
   }
   return null;
+}
+
+/** Searching submissions that could match this one, minus anyone they've been matched with before. */
+async function candidatesFor(subject: Submission): Promise<Submission[]> {
+  const repo = getRepo();
+  const [past, pool] = await Promise.all([repo.pastPartnerIds(subject.id), repo.findCandidates(subject)]);
+  const skip = new Set(past);
+  return pool.filter((c) => !skip.has(c.id));
+}
+
+/**
+ * Closes pending matches whose time ran out, so both people search again.
+ * Runs on any visit, not only theirs: otherwise someone who never comes back
+ * keeps their match, and anyone else's twin among them, stuck.
+ */
+export async function expireOverdueMatches(): Promise<number> {
+  const overdue = await getRepo().listOverdueMatches(new Date().toISOString(), 20);
+  for (const match of overdue) await closeMatch(match, "expired");
+  return overdue.length;
+}
+
+/**
+ * Admin: looks for a match for every searching submission that has a
+ * possible one. Picks up people who signed up before a matching-rule change
+ * and haven't been back since. Returns how many new matches were made.
+ */
+export async function rematchSearching(): Promise<number> {
+  const repo = getRepo();
+  await expireOverdueMatches();
+  const searching = await repo.listSearchingSubmissions();
+  // Only age + sign pairs can match, so bucket on them instead of comparing everyone.
+  const key = (age: number, sign: string) => `${age}:${sign}`;
+  const bySelf = new Map<string, Submission[]>();
+  const byCard = new Map<string, Submission[]>();
+  for (const sub of searching) {
+    bySelf.set(key(sub.self.age, sub.self.sign), [...(bySelf.get(key(sub.self.age, sub.self.sign)) ?? []), sub]);
+    byCard.set(key(sub.twin.age, sub.twin.sign), [...(byCard.get(key(sub.twin.age, sub.twin.sign)) ?? []), sub]);
+  }
+  let made = 0;
+  for (const sub of searching) {
+    const nearby = [...(bySelf.get(key(sub.twin.age, sub.twin.sign)) ?? []), ...(byCard.get(key(sub.self.age, sub.self.sign)) ?? [])];
+    if (!pickBestCandidate(sub, nearby)) continue;
+    // runMatching reads everything fresh, so earlier matches in this loop are respected.
+    if (await runMatching(sub.id)) made++;
+  }
+  return made;
 }
 
 /** Ends a match and sends both people back to searching (each may match someone new). */
@@ -270,6 +352,7 @@ export async function getStatusView(userId: string): Promise<StatusView> {
   const mine = await repo.getSubmissionByUser(userId);
   if (!mine) return { state: "none" };
 
+  await expireOverdueMatches();
   let match = await repo.getActiveMatchForUser(userId);
   if (match?.status === "pending" && new Date(match.expiresAt).getTime() < Date.now()) {
     await closeMatch(match, "expired");

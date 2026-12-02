@@ -27,11 +27,22 @@ export function MatchReveal({ view }: { view: Revealed }) {
         </div>
         <p className="animate-rise text-lime [animation-delay:900ms]">It&rsquo;s a match</p>
         <h1 className="display animate-rise text-4xl [animation-delay:1000ms]">
-          You found your <span className="text-lime">audio twin</span>
+          {view.fit === "theirs" ? (
+            <>
+              You&rsquo;re their <span className="text-lime">audio twin</span>
+            </>
+          ) : (
+            <>
+              You found your <span className="text-lime">audio twin</span>
+            </>
+          )}
         </h1>
-        <p className="display text-6xl text-lime" aria-label={`${view.score} percent match`}>
-          {score}%
-        </p>
+        {/* One-way scores only cover location and listening time: a big percentage would overstate them. */}
+        {view.fit === "both" && (
+          <p className="display text-6xl text-lime" aria-label={`${view.score} percent match`}>
+            {score}%
+          </p>
+        )}
       </header>
 
       <div className="flex animate-rise flex-col gap-3 [animation-delay:1600ms]">
@@ -97,7 +108,7 @@ export function MatchReveal({ view }: { view: Revealed }) {
       </details>
 
       <div className="card flex flex-col gap-3 p-5">
-        <span className="font-semibold">Was this really your twin?</span>
+        <span className="font-semibold">{view.fit === "theirs" ? "Were you really their twin?" : "Was this really your twin?"}</span>
         {feedbackSent ? (
           <span className="text-sm text-lime">Thanks! This helps us match better.</span>
         ) : (

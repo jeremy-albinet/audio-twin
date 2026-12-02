@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildChecks,
   buildFirstMessage,
+  acceptsMatch,
   initialMatchStatus,
   listenTimeFit,
   pickBestCandidate,
@@ -103,6 +104,28 @@ describe("pickBestCandidate", () => {
 
   it("returns null when the top two are too close to call", () => {
     expect(pickBestCandidate(you, [submission(twinSelf, twinCard), submission(twinSelf, twinCard)])).toBeNull();
+  });
+
+  it("takes either of two people whose cards both describe you", () => {
+    // One person can be the twin of many: two cards pointing at you is no doubt about who you are.
+    const elsewhereSelf = { ...youSelf, age: 40, sign: "aries" as const };
+    const a = submission(elsewhereSelf, twinCard);
+    const b = submission(elsewhereSelf, twinCard);
+    const me = submission(youSelf, { ...youCard, age: 50 });
+    expect(pickBestCandidate(me, [a, b])?.kind).toBe("one_way");
+  });
+
+  it("only matches when the other side would pick you too", () => {
+    const unsure = { ...twinSelf, joinYear: null, joinMonth: null };
+    const elsewhere = { ...twinCard, age: 40, sign: "aries" as const };
+    const a = submission(unsure, elsewhere);
+    const b = submission(unsure, elsewhere);
+    // You can't tell a and b apart, so neither accepts you through your card.
+    expect(acceptsMatch(you, a, [a, b])).toBe(false);
+    expect(acceptsMatch(you, a, [a])).toBe(true);
+    // A mutual twin outranks a one-way match.
+    const mutual = submission(twinSelf, twinCard);
+    expect(acceptsMatch(you, a, [a, mutual])).toBe(false);
   });
 
   it("ignores candidates under the possible-match threshold", () => {

@@ -223,6 +223,19 @@ export const supabaseRepo: Repo = {
     return rows.map(toSubmission);
   },
 
+  async listSearchingSubmissions() {
+    // PostgREST returns at most 1000 rows a request, so page through.
+    const PAGE = 1000;
+    const all: Submission[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const rows = rowsOf(
+        await db().from("submissions").select("*").eq("status", "searching").order("created_at").range(from, from + PAGE - 1),
+      );
+      all.push(...rows.map(toSubmission));
+      if (rows.length < PAGE) return all;
+    }
+  },
+
   async setClosestOptIn(id, on) {
     check(await db().from("submissions").update({ closest_opt_in: on, updated_at: new Date().toISOString() }).eq("id", id));
   },
@@ -314,6 +327,10 @@ export const supabaseRepo: Repo = {
     );
   },
 
+  async setContactNote(id, note) {
+    check(await db().from("submissions").update({ contact_note: note, updated_at: new Date().toISOString() }).eq("id", id));
+  },
+
   async insertMatch(input: NewMatch) {
     const row = check(
       await db()
@@ -361,6 +378,19 @@ export const supabaseRepo: Repo = {
     if (patch.aAccepted !== undefined) row.a_accepted = patch.aAccepted;
     if (patch.bAccepted !== undefined) row.b_accepted = patch.bAccepted;
     check(await db().from("matches").update(row).eq("id", id));
+  },
+
+  async listOverdueMatches(now, limit) {
+    const rows = rowsOf(
+      await db()
+        .from("matches")
+        .select("*")
+        .eq("status", "pending")
+        .lt("expires_at", now)
+        .order("expires_at")
+        .limit(limit),
+    );
+    return rows.map(toMatch);
   },
 
   async listRecentMatches(limit) {

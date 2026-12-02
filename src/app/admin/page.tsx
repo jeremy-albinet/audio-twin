@@ -5,6 +5,7 @@ import { APP_NAME } from "@/lib/constants";
 import { signLabel } from "@/lib/text";
 import { requireAdmin } from "@/server/auth";
 import { getAdminOverview, type AdminMatchView } from "@/server/service";
+import { RematchButton } from "./RematchButton";
 
 export const metadata: Metadata = { title: `Admin · ${APP_NAME}`, robots: { index: false, follow: false } };
 
@@ -37,6 +38,8 @@ async function AdminBody() {
         By status: {Object.entries(overview.matches).map(([status, n]) => `${status} ${n}`).join(" · ")}. Contacts and
         accounts are never shown here: only the match sees them.
       </p>
+
+      <RematchButton />
 
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Closest on" value={overview.closest.optedIn} />
