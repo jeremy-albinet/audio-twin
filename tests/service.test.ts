@@ -8,13 +8,16 @@ import {
   deleteUserData,
   getAdminOverview,
   getSelfDetailsView,
+  getContactsView,
   getStatusView,
+  rematchSearching,
+  updateContacts,
   updateSelfDetails,
 } from "@/server/service";
 import { setClosestOptIn } from "@/server/closest";
 import { isAdminEmail } from "@/lib/env";
 import { getRepo } from "@/server/repo";
-import { BRUSSELS as BRUSSELS_CITY, youCard } from "./helpers";
+import { BRUSSELS as BRUSSELS_CITY, ISTANBUL as ISTANBUL_CITY, youCard } from "./helpers";
 
 const BRUSSELS = 2800866;
 const ISTANBUL = 745044;
@@ -285,6 +288,82 @@ describe("matching service (demo store)", () => {
     const status = await getStatusView("demo-alex");
     if (status.state !== "searching") throw new Error("expected searching");
     expect(status.closest).toMatchObject({ allowed: false, on: false });
+  });
+
+  it("matches someone that two people's cards describe", async () => {
+    // Alex's and Robin's cards both describe Sam; Sam's own card is about someone else.
+    await createSubmission("demo-alex", you(false));
+    await createSubmission("demo-robin", { ...you(false), contacts: [{ platform: "discord", handle: "robin_test", isPreferred: true }] });
+    await createSubmission("demo-sam", { ...twin(false), twin: { ...twin(false).twin, age: 40 } });
+    const sam = await getStatusView("demo-sam");
+    expect(sam.state).toBe("pending");
+    if (sam.state === "pending") expect(sam.fit).toBe("theirs");
+  });
+
+  it("frees an overdue match on anyone's visit, not just theirs", async () => {
+    await createSubmission("demo-alex", you(false));
+    await createSubmission("demo-sam", twin(false));
+    // Robin fits nobody here.
+    await createSubmission("demo-robin", {
+      ...you(false),
+      self: { ...you(false).self, birthDate: "1990-01-01", sign: "capricorn" },
+      twin: { ...you(false).twin, age: 60 },
+    });
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 15 * 24 * 60 * 60 * 1000);
+      await getStatusView("demo-robin");
+      expect(await getRepo().getActiveMatchForUser("demo-alex")).toBeNull();
+      expect((await getRepo().getSubmissionByUser("demo-sam"))?.status).toBe("searching");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-runs matching for people who signed up before a rule change", async () => {
+    const repo = getRepo();
+    // Inserted directly, so no matching ran for either.
+    await repo.insertSubmission({
+      userId: "demo-alex",
+      self: { age: 25, sign: "sagittarius", city: ISTANBUL_CITY, joinYear: 2015, joinMonth: 10, listenTime: "evening" },
+      twin: youCard,
+      editedFields: [],
+      autoReveal: false,
+      contactNote: null,
+      ocrRaw: {},
+    });
+    await repo.insertSubmission({
+      userId: "demo-sam",
+      self: { age: 26, sign: "gemini", city: BRUSSELS_CITY, joinYear: 2019, joinMonth: 6, listenTime: "afternoon" },
+      twin: { ...youCard, age: 40, sign: "aries" },
+      editedFields: [],
+      autoReveal: false,
+      contactNote: null,
+      ocrRaw: {},
+    });
+    expect(await rematchSearching()).toBe(1);
+    expect(await rematchSearching()).toBe(0);
+    expect((await getRepo().getSubmissionByUser("demo-sam"))?.status).toBe("matched");
+  });
+
+  it("lets people change their contacts, and their match sees the new ones", async () => {
+    await createSubmission("demo-alex", you(true));
+    await createSubmission("demo-sam", twin(true));
+    const result = await updateContacts("demo-sam", {
+      contacts: [
+        { platform: "discord", handle: "twin_test", isPreferred: false },
+        { platform: "instagram", handle: "@sam.new", isPreferred: true },
+      ],
+      contactNote: "new note",
+    });
+    expect(result).toEqual({ ok: true });
+    const alex = await getStatusView("demo-alex");
+    if (alex.state !== "revealed") throw new Error("expected revealed");
+    expect(alex.contacts.map((c) => c.display)).toEqual(["@sam.new", "twin_test"]);
+    expect(alex.note).toBe("new note");
+    expect((await getContactsView("demo-sam"))?.contacts).toHaveLength(2);
+    expect((await updateContacts("demo-sam", { contacts: [{ platform: "x", handle: "way_too_long_for_x_handles", isPreferred: true }], contactNote: null })).ok).toBe(false);
   });
 
   it("rejects an invalid contact handle", async () => {

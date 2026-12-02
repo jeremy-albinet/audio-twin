@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { closestOffAction, closestOnAction } from "@/app/actions";
+import { ConfirmForm } from "@/components/ConfirmForm";
 import { Loading } from "@/components/Loading";
 import { NotTwinTag } from "@/components/NotTwinTag";
 import { APP_NAME } from "@/lib/constants";
@@ -113,9 +114,9 @@ async function ClosestBody() {
       </div>
 
       <div className="flex flex-col gap-2 border-t border-line pt-5">
-        <form action={closestOffAction}>
+        <ConfirmForm action={closestOffAction} message="Stop showing you to others? Your open requests are cancelled.">
           <button className="pill pill-ghost w-full text-sm">Stop showing me to others</button>
-        </form>
+        </ConfirmForm>
         <p className="text-center text-xs text-muted">
           Takes you out of everyone&rsquo;s list and cancels open requests. Matches stay until you unmatch.
         </p>

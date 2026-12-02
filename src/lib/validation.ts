@@ -12,6 +12,18 @@ const optionalText = z
   .nullable()
   .transform((value) => (value ? value : null));
 
+const contactsSchema = z
+  .array(
+    z.object({
+      platform: z.enum(PLATFORM_IDS),
+      handle: z.string().trim().min(1).max(200),
+      isPreferred: z.boolean(),
+    }),
+  )
+  .min(1, "Add at least one way for your twin to reach you.")
+  .max(8);
+const noteSchema = z.string().trim().max(140).nullable();
+
 /** What the "Find my twin" flow sends to the server. Cities are ids, resolved server-side. */
 export const submissionSchema = z
   .object({
@@ -41,17 +53,8 @@ export const submissionSchema = z
       joinMonth: month.nullable(),
       listenTime: z.enum(LISTEN_TIMES).nullable(),
     }),
-    contacts: z
-      .array(
-        z.object({
-          platform: z.enum(PLATFORM_IDS),
-          handle: z.string().trim().min(1).max(200),
-          isPreferred: z.boolean(),
-        }),
-      )
-      .min(1, "Add at least one way for your twin to reach you.")
-      .max(8),
-    contactNote: z.string().trim().max(140).nullable(),
+    contacts: contactsSchema,
+    contactNote: noteSchema,
     autoRevealConsent: z.boolean(),
     privacyConsent: z.literal(true, { error: "Please accept the privacy policy to continue." }),
   })
@@ -79,3 +82,8 @@ export const selfUpdateSchema = z
   });
 
 export type SelfUpdateInput = z.infer<typeof selfUpdateSchema>;
+
+/** Settings: the contacts your match sees, and your note. */
+export const contactsUpdateSchema = z.object({ contacts: contactsSchema, contactNote: noteSchema });
+
+export type ContactsUpdateInput = z.infer<typeof contactsUpdateSchema>;

@@ -31,6 +31,8 @@ export interface Repo {
   transitionSubmission(id: string, from: SubmissionStatus, to: SubmissionStatus): Promise<boolean>;
   /** Searching submissions whose own details fit the subject's card, or whose card fits the subject. */
   findCandidates(subject: Submission): Promise<Submission[]>;
+  /** Every searching submission (admin re-matching). */
+  listSearchingSubmissions(): Promise<Submission[]>;
 
   setClosestOptIn(submissionId: string, on: boolean): Promise<void>;
   /** Searching, opted-in submissions (not the subject's) whose own age is within [minAge, maxAge]. */
@@ -51,12 +53,15 @@ export interface Repo {
 
   getContacts(userId: string): Promise<Contact[]>;
   replaceContacts(userId: string, contacts: Contact[]): Promise<void>;
+  setContactNote(submissionId: string, note: string | null): Promise<void>;
 
   insertMatch(input: NewMatch): Promise<Match>;
   getMatch(id: string): Promise<Match | null>;
   /** The user's pending or revealed match, if any. */
   getActiveMatchForUser(userId: string): Promise<Match | null>;
   updateMatch(id: string, patch: MatchPatch): Promise<void>;
+  /** Pending matches that expired before `now` (ISO), oldest first. */
+  listOverdueMatches(now: string, limit: number): Promise<Match[]>;
   /** Submission ids this submission has ever been matched with. */
   pastPartnerIds(submissionId: string): Promise<string[]>;
 

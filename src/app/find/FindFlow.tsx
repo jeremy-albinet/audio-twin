@@ -5,9 +5,10 @@ import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { submitTwinAction } from "@/app/actions";
 import { CityPicker } from "@/components/CityPicker";
+import { contactProblem, ContactList, filledContacts, type ContactDraft } from "@/components/ContactFields";
 import { ErrorText, Field, JoinDateTip, MonthYear } from "@/components/FormFields";
 import { MAX_EDITS_FOR_AUTO_REVEAL, WRAPPED_REFERENCE_DATE } from "@/lib/constants";
-import { normalizeHandle, PLATFORM_IDS, PLATFORMS, type Platform } from "@/lib/contacts";
+import { PLATFORMS } from "@/lib/contacts";
 import { readTwinCards } from "@/lib/ocr/browser";
 import { CARD_LANGUAGES, getCardLanguage } from "@/lib/ocr/languages";
 import {
@@ -52,13 +53,6 @@ interface SelfDraft {
   joinYear: string;
   joinUnsure: boolean;
   listenTime: ListenTime | "";
-}
-
-interface ContactDraft {
-  key: number;
-  platform: Platform;
-  handle: string;
-  isPreferred: boolean;
 }
 
 interface Upload {
@@ -287,10 +281,8 @@ export function FindFlow() {
       if (!self.joinUnsure && (!self.joinMonth || !self.joinYear)) return "Pick when you joined, or choose Not sure.";
     }
     if (current === 3) {
-      const filled = contacts.filter((c) => c.handle.trim());
-      if (filled.length === 0) return "Add at least one way for your twin to reach you.";
-      const bad = filled.find((c) => !normalizeHandle(c.platform, c.handle));
-      if (bad) return `That ${PLATFORMS[bad.platform].label} handle doesn't look right.`;
+      const problem = contactProblem(contacts);
+      if (problem) return problem;
     }
     if (current === 4 && !privacy) return "Please accept the privacy policy to continue.";
     return null;
@@ -307,6 +299,7 @@ export function FindFlow() {
   function back() {
     setError(null);
     setStep((s) => Math.max(0, s - 1));
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   // The card's language: what we recognised, else what the user picked.
@@ -320,7 +313,6 @@ export function FindFlow() {
     const problem = validate(4);
     if (problem) return setError(problem);
     setError(null);
-    const filled = contacts.filter((c) => c.handle.trim());
     const { city, ...card } = cardFrom(twin, twin.city!, twinLang);
     const payload = {
       ocrText,
@@ -333,11 +325,7 @@ export function FindFlow() {
         joinMonth: self.joinUnsure ? null : Number(self.joinMonth),
         listenTime: self.listenTime || null,
       },
-      contacts: filled.map((c) => ({
-        platform: c.platform,
-        handle: c.handle,
-        isPreferred: c.isPreferred || (filled.every((x) => !x.isPreferred) && c === filled[0]),
-      })),
+      contacts: filledContacts(contacts),
       contactNote: note.trim() || null,
       autoRevealConsent: autoReveal,
       privacyConsent: privacy,
@@ -705,41 +693,7 @@ export function FindFlow() {
             title="How should your twin reach you?"
             body="Only your twin sees these, and only after you match. Add as many as you like and star your favourite."
           />
-          <div className="flex flex-col gap-3">
-            {contacts.map((contact) => (
-              <ContactRow
-                key={contact.key}
-                contact={contact}
-                canRemove={contacts.length > 1}
-                onChange={(patch) =>
-                  setContacts((list) =>
-                    list.map((c) =>
-                      c.key === contact.key
-                        ? { ...c, ...patch }
-                        : patch.isPreferred
-                          ? { ...c, isPreferred: false }
-                          : c,
-                    ),
-                  )
-                }
-                onRemove={() => setContacts((list) => list.filter((c) => c.key !== contact.key))}
-              />
-            ))}
-            {contacts.length < 8 && (
-              <button
-                type="button"
-                className="pill pill-secondary self-start"
-                onClick={() =>
-                  setContacts((list) => [
-                    ...list,
-                    { key: Date.now(), platform: nextPlatform(list), handle: "", isPreferred: false },
-                  ])
-                }
-              >
-                + Add another
-              </button>
-            )}
-          </div>
+          <ContactList contacts={contacts} onChange={setContacts} />
           <Field label="A note for your twin (optional)" span hint={`${note.length}/140`}>
             <textarea
               className="field min-h-20 resize-none font-sans font-medium text-white"
@@ -840,11 +794,6 @@ export function FindFlow() {
   }
 }
 
-function nextPlatform(list: ContactDraft[]): Platform {
-  const used = new Set(list.map((c) => c.platform));
-  return PLATFORM_IDS.find((p) => !used.has(p) && p !== "whatsapp" && p !== "other") ?? "other";
-}
-
 // ------------------------------------------------------------------ pieces
 
 function ProgressBar({ step }: { step: number }) {
@@ -866,72 +815,6 @@ function StepHeader({ eyebrow, title, body }: { eyebrow: string; title: string; 
       <h1 className="display text-3xl">{title}</h1>
       <p className="text-sm leading-relaxed text-white/70">{body}</p>
     </header>
-  );
-}
-
-function ContactRow({
-  contact,
-  canRemove,
-  onChange,
-  onRemove,
-}: {
-  contact: ContactDraft;
-  canRemove: boolean;
-  onChange: (patch: Partial<ContactDraft>) => void;
-  onRemove: () => void;
-}) {
-  const info = PLATFORMS[contact.platform];
-  const valid = contact.handle.trim() ? normalizeHandle(contact.platform, contact.handle) !== null : null;
-  return (
-    <div className="card flex flex-col gap-2 p-3">
-      <div className="flex items-center gap-2">
-        <select
-          className="field flex-1 px-3 text-sm"
-          value={contact.platform}
-          onChange={(e) => onChange({ platform: e.target.value as Platform })}
-          aria-label="Platform"
-        >
-          {PLATFORM_IDS.map((p) => (
-            <option key={p} value={p}>
-              {PLATFORMS[p].label}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          onClick={() => onChange({ isPreferred: true })}
-          className={`grid size-10 shrink-0 place-items-center rounded-full text-xl ${contact.isPreferred ? "text-lime" : "text-white/30 hover:text-white/70"}`}
-          aria-pressed={contact.isPreferred}
-          aria-label="Preferred contact"
-          title="Preferred"
-        >
-          ★
-        </button>
-        {canRemove && (
-          <button
-            type="button"
-            onClick={onRemove}
-            className="grid size-10 shrink-0 place-items-center rounded-full text-white/40 hover:text-coral"
-            aria-label="Remove"
-          >
-            ✕
-          </button>
-        )}
-      </div>
-      <input
-        className={`field text-sm ${valid === false ? "field-invalid" : ""}`}
-        value={contact.handle}
-        placeholder={info.placeholder}
-        onChange={(e) => onChange({ handle: e.target.value })}
-        aria-label={`${info.label} handle`}
-        autoCapitalize="none"
-        autoCorrect="off"
-      />
-      {valid === false && <span className="px-1 text-xs text-coral">That doesn&rsquo;t look like a valid {info.label} handle.</span>}
-      {info.sensitive && (
-        <span className="px-1 text-xs text-warn">Heads up: your phone number will be visible to your match.</span>
-      )}
-    </div>
   );
 }
 
