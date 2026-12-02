@@ -17,3 +17,13 @@ export function isDemoMode(): boolean {
     (process.env.NODE_ENV !== "production" || process.env.ALLOW_DEMO_MODE === "1")
   );
 }
+
+/** Accounts allowed to open /admin, from ADMIN_EMAILS (comma-separated). */
+export function isAdminEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const admins = (process.env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return admins.includes(email.trim().toLowerCase());
+}
