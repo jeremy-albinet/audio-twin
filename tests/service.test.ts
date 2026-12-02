@@ -8,6 +8,8 @@ import {
   deleteUserData,
   getStatusView,
 } from "@/server/service";
+import { getRepo } from "@/server/repo";
+import { BRUSSELS as BRUSSELS_CITY, youCard } from "./helpers";
 
 const BRUSSELS = 2800866;
 const ISTANBUL = 745044;
@@ -156,6 +158,29 @@ describe("matching service (demo store)", () => {
     // Connection-card facts mean nothing when the cards describe different pairs.
     expect(alex.checks.map((c) => c.label)).not.toContain("Artist path");
     expect(sam.checks.map((c) => c.label)).not.toContain("Artist path");
+  });
+
+  it("matches a one-way twin who left their join date blank, on their next visit", async () => {
+    await createSubmission("demo-alex", you(false));
+    // Sam fits Alex's card (age, sign, same city) but gave no join date, and Sam's
+    // card is about someone else. Inserted directly, as if it predates the rule.
+    await getRepo().insertSubmission({
+      userId: "demo-sam",
+      self: { age: 26, sign: "gemini", city: BRUSSELS_CITY, joinYear: null, joinMonth: null, listenTime: null },
+      twin: { ...youCard, age: 40, sign: "aries" },
+      editedFields: [],
+      autoReveal: false,
+      contactNote: null,
+      ocrRaw: {},
+    });
+
+    const sam = await getStatusView("demo-sam");
+    if (sam.state !== "pending") throw new Error("expected pending");
+    expect(sam.kind).toBe("one_way");
+    expect(sam.fit).toBe("theirs");
+    // Sam sees the join date Alex's card gives, to check it's really them.
+    expect(sam.checks).toContainEqual({ label: "Joined", value: "June 2019 (not confirmed)", ok: false });
+    expect((await getStatusView("demo-alex")).state).toBe("pending");
   });
 
   it("won't accept a match after it expired, and frees both sides", async () => {

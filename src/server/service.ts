@@ -184,8 +184,10 @@ export async function getStatusView(userId: string): Promise<StatusView> {
     if (mine.status === "matched") {
       // The other side deleted their data mid-match: go back to searching.
       await repo.setSubmissionStatus(mine.id, "searching");
-      match = await runMatching(mine.id);
     }
+    // Look again on every visit, so a twin who signed up since (or a submission
+    // that only fits after a matching-rule change) is picked up.
+    match = await runMatching(mine.id);
     if (!match) {
       return { state: "searching", submittedAt: mine.createdAt, autoReveal: mine.autoReveal, myCard: mine.twin };
     }

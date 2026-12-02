@@ -54,15 +54,36 @@ describe("scorePair", () => {
     expect(scorePair(submission(youSelf, youCard), submission(twinSelf, swapped))?.score).toBe(100);
   });
 
-  it("allows a one-way match only when the join date is confirmed", () => {
-    // Their card describes someone else entirely.
+  describe("one-way matches (their card describes someone else)", () => {
     const elsewhere = { ...twinCard, age: 40, sign: "aries" as const };
-    expect(scorePair(submission(youSelf, youCard), submission(twinSelf, elsewhere))).toEqual({
-      kind: "one_way",
-      score: 100,
-    });
+    const you = submission(youSelf, youCard);
     const unsure = { ...twinSelf, joinYear: null, joinMonth: null };
-    expect(scorePair(submission(youSelf, youCard), submission(unsure, elsewhere))).toBeNull();
+
+    it("matches when the join date is confirmed", () => {
+      expect(scorePair(you, submission(twinSelf, elsewhere))).toEqual({ kind: "one_way", score: 100 });
+    });
+
+    it("matches a person who left their join date blank when they live in the card's city", () => {
+      expect(scorePair(you, submission(unsure, elsewhere))).toEqual({ kind: "one_way", score: 100 });
+      // A listening time that doesn't fit lowers the score but doesn't rule them out.
+      const night = { ...unsure, listenTime: "late_night" as const };
+      expect(scorePair(you, submission(night, elsewhere))?.score).toBe(75);
+    });
+
+    it("needs the same city when the join date is blank", () => {
+      // Antwerp is ~40 km from Brussels: close, but not enough without a join date.
+      expect(scorePair(you, submission({ ...unsure, city: ANTWERP }, elsewhere))).toBeNull();
+    });
+
+    it("never matches when both join dates are known and differ", () => {
+      expect(scorePair(you, submission({ ...twinSelf, joinYear: 2021 }, elsewhere))).toBeNull();
+    });
+
+    it("lets two equally good fits cancel out", () => {
+      const a = submission(unsure, elsewhere);
+      const b = submission(unsure, elsewhere);
+      expect(pickBestCandidate(you, [a, b])).toBeNull();
+    });
   });
 
   it("never matches a user with themselves", () => {
