@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { getCityById, resolveCity, searchCities } from "@/lib/cities";
+import { getCityById, nameVariants, resolveCity, searchCities } from "@/lib/cities";
+import { countryCodeFromName } from "@/lib/country";
 import { contactUrl, normalizeHandle } from "@/lib/contacts";
 import { cityLabel } from "@/lib/text";
 import { ageAt, parseBirthDate, signFromDate } from "@/lib/zodiac";
@@ -92,5 +93,40 @@ describe("localized places", () => {
     expect(resolveCity("Lucerna, Qwertyland")).toBeNull();
     // Autocomplete still offers something to choose from.
     expect(searchCities("Lucerna, Qwertyland").length).toBeGreaterThan(0);
+  });
+
+  it("reads Germany as DE, not the retired East German code", () => {
+    expect(countryCodeFromName("Germany")).toBe("DE");
+    expect(countryCodeFromName("Almanya")).toBe("DE");
+    expect(countryCodeFromName("Myanmar")).toBe("MM");
+    expect(resolveCity("Mainz, Germany")).toMatchObject({ name: "Mainz", country: "DE" });
+    expect(searchCities("Stuttgart, Germany")[0]).toMatchObject({ name: "Stuttgart", country: "DE" });
+  });
+
+  it("finds bilingual cities by either name, in either order", () => {
+    for (const query of ["Vitoria", "Gasteiz", "Vitoria-Gasteiz", "Vitoria-Gasteiz, Spain"]) {
+      expect(searchCities(query).map((c) => c.id)).toContain(3104499);
+    }
+    expect(resolveCity("Vitoria-Gasteiz, Spain")).toMatchObject({ id: 3104499 });
+    expect(resolveCity("San Sebastián, España")).toMatchObject({ country: "ES", name: "Donostia / San Sebastián" });
+    expect(nameVariants("Frankfurt (Oder)")).toContain("frankfurt");
+  });
+
+  it("reads place names OCR split or cut short at a line break", () => {
+    expect(resolveCity("Kuwait, City, Kuwait")).toMatchObject({ name: "Kuwait City", country: "KW" });
+    expect(resolveCity("San Pedro, Sula, Honduras")).toMatchObject({ name: "San Pedro Sula", country: "HN" });
+    expect(resolveCity("Auckland, New")).toMatchObject({ name: "Auckland", country: "NZ" });
+    expect(resolveCity("Seoul, South")).toMatchObject({ name: "Seoul", country: "KR" });
+    expect(resolveCity("Ho Chi Minh City, Viet")).toMatchObject({ country: "VN" });
+    expect(resolveCity("Barcelona, Spain T P")).toMatchObject({ name: "Barcelona", country: "ES" });
+    expect(resolveCity("Amsterdam, Netheriands")).toMatchObject({ name: "Amsterdam", country: "NL" });
+    expect(resolveCity("Dubai, UAE")).toMatchObject({ name: "Dubai", country: "AE" });
+    expect(resolveCity("Santiago de los, Caballeros")).toMatchObject({ country: "DO" });
+  });
+
+  it("prefers a whole-word start to a loose spelling, but never guesses twice", () => {
+    expect(resolveCity("New York, USA")).toMatchObject({ name: "New York City" });
+    // A guessed country only takes an exact city name.
+    expect(resolveCity("Cayenne, Frans")).toMatchObject({ name: "Cayenne", country: "GF" });
   });
 });
