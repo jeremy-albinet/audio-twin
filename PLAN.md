@@ -79,7 +79,7 @@ Platform, handle, preferred flag, optional note.
 6. **Fallback:** if parsing fails, the form is still shown, empty, for manual entry.
 7. **Stored with the submission:** the parsed values plus an `edited_fields` list. **Screenshots never leave the device.**
 
-**Languages:** each Wrapped language has an entry in `src/lib/ocr/languages.ts` (labels, star signs, listening times, sentence patterns) and its own Tesseract model, picked in the upload step. English and Italian are in. For any other language the parser still reads the values on their own: a 2-digit age next to a star sign (names in ~10 languages), "month year" (month names for ~20 locales from `Intl`), and the "City, Country" line (country names in ~30 locales from `Intl`). The rest is typed in. Adding a language needs one real screenshot of each card.
+**Languages:** each Wrapped language has an entry in `src/lib/ocr/languages.ts` (labels, star signs, listening times, sentence patterns) and its own Tesseract model, picked in the upload step. English, Italian and Turkish are in. For any other language the parser still reads the values on their own: a 2-digit age next to a star sign (names in ~10 languages), "month year" (month names for ~20 locales from `Intl`), and the "City, Country" line (country names in ~30 locales from `Intl`). The rest is typed in. Adding a language needs one real screenshot of each card.
 
 ---
 

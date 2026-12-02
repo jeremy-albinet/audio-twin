@@ -140,7 +140,63 @@ const italian: CardLanguage = {
   },
 };
 
-export const CARD_LANGUAGES: readonly CardLanguage[] = [english, italian];
+const turkish: CardLanguage = {
+  code: "tr",
+  name: "Türkçe",
+  tesseract: "tur",
+  // "Ses ikizinin yaklaşık konumu:" (English OCR: "yaklasik")
+  locationAnchors: [/\byakla\S{0,3}k\s+konumu\b/i],
+  // In-app: "Ortak noktalarınız" (English OCR: "noktalarimiz"); a shared image likely says "noktalarımız".
+  connectionAnchors: [/\bortak\s+noktalar/i],
+  labels: {
+    // "Yaş" / "Yas". No lookbehind: iOS before 16.4 can't parse it.
+    age: /(?:^|[^\p{L}])ya[sş](?!\p{L})/iu,
+    sign: /\bburcu\b/i,
+    listen: /\bdinledi\S{0,3}\s+zaman\b/i,
+    // "Spotify'a katılma tarihi"
+    joined: /\bkat\S{0,3}lma\s+tarihi\b/i,
+  },
+  signs: {
+    aries: ["koç"],
+    taurus: ["boğa"],
+    gemini: ["ikizler"],
+    cancer: ["yengeç"],
+    leo: ["aslan"],
+    virgo: ["başak"],
+    libra: ["terazi"],
+    scorpio: ["akrep"],
+    sagittarius: ["yay"],
+    capricorn: ["oğlak"],
+    aquarius: ["kova"],
+    pisces: ["balık"],
+  },
+  // Only "Öğleden sonra" has been seen on a card so far; the rest are the usual
+  // Turkish phrases. "Öğleden sonra" often wraps, leaving "Öğleden" on its own line.
+  listenTimes: {
+    early_morning: ["sabah erken", "erken sabah", "sabahın erken saatleri"],
+    morning: ["sabah", "öğleden önce"],
+    afternoon: ["öğleden sonra", "öğleden"],
+    early_evening: ["akşamüstü", "akşam üstü", "akşam erken", "erken akşam"],
+    evening: ["akşam"],
+    night: ["gece"],
+    late_night: ["gece geç", "geç gece", "gece yarısı", "gece geç saatler"],
+  },
+  patterns: {
+    // "İkiniz de tek ritim bile kaçırmadan A ile B arasında geçiş yapıyorsunuz."
+    // (English OCR: "kagirmadan", "arasinda")
+    artists: [/\bka\S{0,3}rmadan\s+(?<a>.{1,60}?)\s+ile\s+(?<b>.{1,60}?)\s+aras\S{0,3}nda\b/i],
+    // "İkinizin de en çok dinlediği tür Pop Rap." (English OCR: "tir")
+    genre: [/\bdinledi\S{0,3}\s+t\S{1,2}r\s+(?<genre>[^.!?]{1,60}?)(?=[.!?]|$)/i],
+    // "İkinizin en çok dinlediği 32 sanatçı aynı."
+    sharedArtists: [/\bdinledi\S{0,3}\s+(?<count>\d{1,3})\s+sanat/i],
+    // Not seen on a Turkish card yet: the review step flags it when a card shows it.
+    song: [],
+    // Not seen yet either; "40'lı yaşlarda" is how Turkish says "in the 40s".
+    listeningAge: [/\b(?<decade>[1-9])0\s?['’]?\s?l[ıiu]\S{0,6}\s+ya[sş]/i],
+  },
+};
+
+export const CARD_LANGUAGES: readonly CardLanguage[] = [english, italian, turkish];
 
 export const DEFAULT_LANGUAGE = english;
 
@@ -153,18 +209,18 @@ export function getCardLanguage(code: string | null | undefined): CardLanguage {
  * can still be read from a card whose sentences we can't parse yet.
  */
 export const EXTRA_SIGN_NAMES: Record<Sign, string[]> = {
-  aries: ["aries", "belier", "widder", "koc", "ram"],
-  taurus: ["tauro", "touro", "taureau", "stier", "boga"],
-  gemini: ["geminis", "gemeos", "gemeaux", "zwillinge", "ikizler", "tweelingen"],
-  cancer: ["cancer", "krebs", "yengec", "kreeft"],
-  leo: ["leo", "leao", "lion", "lowe", "aslan", "leeuw"],
-  virgo: ["virgo", "virgem", "vierge", "jungfrau", "basak", "maagd"],
-  libra: ["libra", "balance", "waage", "terazi", "weegschaal"],
-  scorpio: ["escorpio", "escorpiao", "scorpion", "skorpion", "akrep", "schorpioen"],
-  sagittarius: ["sagitario", "sagittaire", "schutze", "yay", "boogschutter"],
-  capricorn: ["capricornio", "capricorne", "steinbock", "oglak", "steenbok"],
-  aquarius: ["acuario", "aquario", "verseau", "wassermann", "kova", "waterman"],
-  pisces: ["piscis", "peixes", "poissons", "fische", "balik", "vissen"],
+  aries: ["aries", "belier", "widder", "ram"],
+  taurus: ["tauro", "touro", "taureau", "stier"],
+  gemini: ["geminis", "gemeos", "gemeaux", "zwillinge", "tweelingen"],
+  cancer: ["cancer", "krebs", "kreeft"],
+  leo: ["leo", "leao", "lion", "lowe", "leeuw"],
+  virgo: ["virgo", "virgem", "vierge", "jungfrau", "maagd"],
+  libra: ["libra", "balance", "waage", "weegschaal"],
+  scorpio: ["escorpio", "escorpiao", "scorpion", "skorpion", "schorpioen"],
+  sagittarius: ["sagitario", "sagittaire", "schutze", "boogschutter"],
+  capricorn: ["capricornio", "capricorne", "steinbock", "steenbok"],
+  aquarius: ["acuario", "aquario", "verseau", "wassermann", "waterman"],
+  pisces: ["piscis", "peixes", "poissons", "fische", "vissen"],
 };
 
 /** Locales whose month names we recognise in "<month> <year>", via Intl. */
