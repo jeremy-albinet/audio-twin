@@ -212,7 +212,6 @@ export async function runMatching(submissionId: string, loaded?: Submission): Pr
   // Each turned-down candidate costs another candidate query, and a busy
   // age + sign bucket can hold hundreds of people. Stop after a few: the next
   // visit, sign-up or ended match looks again.
-  // ponytail: fixed cap; batch the candidates' pools in one query if matches get missed.
   for (let attempt = 0; attempt < MAX_MATCH_ATTEMPTS && pool.length > 0; attempt++) {
     const best = pickBestCandidate(subject, pool);
     if (!best) return null;
