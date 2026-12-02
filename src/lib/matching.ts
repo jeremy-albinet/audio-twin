@@ -248,6 +248,6 @@ export function buildFirstMessage(card: TwinCard, code: string, appName: string)
   return `Hey! I think we're Spotify audio twins 🎧${details ? ` ${details}.` : ""} Found you on ${appName}, match code ${code}.`;
 }
 
-export function generateMatchCode(random: () => number = Math.random): string {
-  return `TWIN-${String(Math.floor(random() * 9000) + 1000)}`;
+export function generateMatchCode(random: () => number = Math.random, prefix = "TWIN"): string {
+  return `${prefix}-${String(Math.floor(random() * 9000) + 1000)}`;
 }

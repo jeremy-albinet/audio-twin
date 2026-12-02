@@ -77,7 +77,10 @@ beforeEach(() => {
     (store.contacts as Map<string, unknown>).clear();
     (store.matches as Map<string, unknown>).clear();
     (store.feedback as Map<string, unknown>).clear();
+    (store.closestMatches as Map<string, unknown>).clear();
     store.reports = [];
+    store.closestPicks = [];
+    store.closestReports = [];
   }
 });
 
@@ -191,6 +194,7 @@ describe("matching service (demo store)", () => {
     const overview = await getAdminOverview();
     expect(overview.submissions).toEqual({ searching: 0, matched: 2 });
     expect(overview.matches.pending).toBe(1);
+    expect(overview.closest).toEqual({ optedIn: 0, matches: { active: 0, ended: 0, reported: 0 } });
     expect(overview.recent).toHaveLength(1);
     expect(overview.recent[0]).toMatchObject({ kind: "mutual", status: "pending", accepted: [false, false] });
     expect(overview.recent[0].checks.length).toBeGreaterThan(0);

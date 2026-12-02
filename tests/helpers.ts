@@ -71,6 +71,7 @@ export function submission(
     autoReveal: true,
     status: "searching",
     contactNote: null,
+    closestOptIn: false,
     createdAt: new Date(2026, 11, 1).toISOString(),
     ...overrides,
   };

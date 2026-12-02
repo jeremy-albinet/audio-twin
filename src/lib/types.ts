@@ -82,6 +82,8 @@ export interface Submission {
   autoReveal: boolean;
   status: SubmissionStatus;
   contactNote: string | null;
+  /** Turned on "Match closest user": listed for others whose card they come close to. */
+  closestOptIn: boolean;
   createdAt: string;
 }
 
@@ -102,4 +104,18 @@ export interface Match {
   bAccepted: boolean;
   createdAt: string;
   expiresAt: string;
+}
+
+/** A "Not Twin" match: two people who picked each other from their closest-users lists. */
+export type ClosestMatchStatus = "active" | "ended" | "reported";
+
+export interface ClosestMatch {
+  id: string;
+  subA: string;
+  subB: string;
+  userA: string;
+  userB: string;
+  code: string;
+  status: ClosestMatchStatus;
+  createdAt: string;
 }

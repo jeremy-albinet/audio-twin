@@ -1,8 +1,9 @@
 import type { Contact } from "@/lib/contacts";
-import type { Match, MatchStatus, Submission, SubmissionStatus } from "@/lib/types";
+import type { ClosestMatch, ClosestMatchStatus, Match, MatchStatus, Submission, SubmissionStatus } from "@/lib/types";
 
-export type NewSubmission = Omit<Submission, "id" | "createdAt" | "status"> & { ocrRaw: unknown };
+export type NewSubmission = Omit<Submission, "id" | "createdAt" | "status" | "closestOptIn"> & { ocrRaw: unknown };
 export type NewMatch = Omit<Match, "id" | "createdAt">;
+export type NewClosestMatch = Omit<ClosestMatch, "id" | "createdAt" | "status">;
 export type MatchPatch = Partial<{ status: MatchStatus; aAccepted: boolean; bAccepted: boolean }>;
 
 /**
@@ -13,12 +14,30 @@ export type MatchPatch = Partial<{ status: MatchStatus; aAccepted: boolean; bAcc
 export interface Repo {
   getSubmissionByUser(userId: string): Promise<Submission | null>;
   getSubmission(id: string): Promise<Submission | null>;
+  getSubmissions(ids: string[]): Promise<Submission[]>;
   insertSubmission(input: NewSubmission): Promise<Submission>;
   setSubmissionStatus(id: string, status: SubmissionStatus): Promise<void>;
   /** Atomically moves a submission between statuses. False if it wasn't in `from`. */
   transitionSubmission(id: string, from: SubmissionStatus, to: SubmissionStatus): Promise<boolean>;
   /** Searching submissions whose own details fit the subject's card, or whose card fits the subject. */
   findCandidates(subject: Submission): Promise<Submission[]>;
+
+  setClosestOptIn(submissionId: string, on: boolean): Promise<void>;
+  /** Searching, opted-in submissions (not the subject's) whose own age is within [minAge, maxAge]. */
+  findClosestCandidates(subject: Submission, minAge: number, maxAge: number): Promise<Submission[]>;
+  /** Picks this submission made (outgoing) and received (incoming), as the other submission's id. */
+  listClosestPicks(submissionId: string): Promise<{ outgoing: string[]; incoming: string[] }>;
+  insertClosestPick(fromSub: string, toSub: string): Promise<void>;
+  deleteClosestPick(fromSub: string, toSub: string): Promise<void>;
+  /** Drops every pick to or from this submission. */
+  deleteClosestPicksFor(submissionId: string): Promise<void>;
+  /** Null when the pair already has a closest match (any status). */
+  insertClosestMatch(input: NewClosestMatch): Promise<ClosestMatch | null>;
+  getClosestMatch(id: string): Promise<ClosestMatch | null>;
+  /** Every closest match this submission is in, any status. */
+  listClosestMatches(submissionId: string): Promise<ClosestMatch[]>;
+  setClosestMatchStatus(id: string, status: ClosestMatchStatus): Promise<void>;
+  insertClosestReport(closestMatchId: string, reporterId: string, reason: string): Promise<void>;
 
   getContacts(userId: string): Promise<Contact[]>;
   replaceContacts(userId: string, contacts: Contact[]): Promise<void>;
@@ -34,7 +53,11 @@ export interface Repo {
   /** Admin overview: the newest matches, any status. */
   listRecentMatches(limit: number): Promise<Match[]>;
   /** Admin overview: how many submissions and matches there are, by status. */
-  countOverview(): Promise<{ submissions: Record<SubmissionStatus, number>; matches: Record<MatchStatus, number> }>;
+  countOverview(): Promise<{
+    submissions: Record<SubmissionStatus, number>;
+    matches: Record<MatchStatus, number>;
+    closest: { optedIn: number; matches: Record<ClosestMatchStatus, number> };
+  }>;
 
   insertReport(matchId: string, reporterId: string, reason: string): Promise<void>;
   upsertFeedback(matchId: string, userId: string, wasTwin: boolean): Promise<void>;
