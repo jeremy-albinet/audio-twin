@@ -30,6 +30,11 @@ const state: MemoryState = (globalStore.__twinFinderMemory ??= {
 state.closestPicks ??= [];
 state.closestMatches ??= new Map();
 state.closestReports ??= [];
+// Submissions stored before newer fields existed.
+for (const sub of state.submissions.values()) {
+  sub.closestOptIn ??= false;
+  sub.selfChanges ??= 0;
+}
 
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -60,6 +65,7 @@ export const memoryRepo: Repo = {
       id: randomUUID(),
       status: "searching",
       closestOptIn: false,
+      selfChanges: 0,
       createdAt: new Date().toISOString(),
     };
     state.submissions.set(sub.id, sub);
@@ -69,6 +75,11 @@ export const memoryRepo: Repo = {
   async setSubmissionStatus(id, status) {
     const sub = state.submissions.get(id);
     if (sub) sub.status = status;
+  },
+
+  async updateSelf(id, self, selfChanges) {
+    const sub = state.submissions.get(id);
+    if (sub) Object.assign(sub, { self: clone(self), selfChanges });
   },
 
   async transitionSubmission(id, from: SubmissionStatus, to: SubmissionStatus) {

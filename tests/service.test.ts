@@ -7,8 +7,11 @@ import {
   declineMatch,
   deleteUserData,
   getAdminOverview,
+  getSelfDetailsView,
   getStatusView,
+  updateSelfDetails,
 } from "@/server/service";
+import { setClosestOptIn } from "@/server/closest";
 import { isAdminEmail } from "@/lib/env";
 import { getRepo } from "@/server/repo";
 import { BRUSSELS as BRUSSELS_CITY, youCard } from "./helpers";
@@ -239,6 +242,49 @@ describe("matching service (demo store)", () => {
     await deleteUserData("demo-sam");
     expect((await getStatusView("demo-sam")).state).toBe("none");
     expect((await getStatusView("demo-alex")).state).toBe("searching");
+  });
+
+  it("finds the twin once someone fixes a wrong birthday in Settings", async () => {
+    await createSubmission("demo-alex", you(false));
+    // Sam's own card is about someone else, so only Alex's card can connect them,
+    // and Sam typed the wrong birthday (a year off), so it doesn't fit.
+    const samCard = { ...twin(false).twin, age: 40 };
+    await createSubmission("demo-sam", { ...twin(false), twin: samCard, self: { ...twin(false).self, birthDate: "1999-06-02" } });
+    expect((await getStatusView("demo-sam")).state).toBe("searching");
+
+    const fixed = { ...twin(false).self, birthDate: "2000-06-02" };
+    expect(await updateSelfDetails("demo-sam", fixed)).toEqual({ ok: true });
+    const alex = await getStatusView("demo-alex");
+    expect(alex.state).toBe("pending");
+    if (alex.state === "pending") expect(alex.fit).toBe("mine");
+    expect((await getStatusView("demo-sam")).state).toBe("pending");
+    expect((await getSelfDetailsView("demo-sam"))?.self.age).toBe(26);
+  });
+
+  it("keeps the age when no birthday is given, and limits how often details change", async () => {
+    await createSubmission("demo-alex", you(false));
+    const base = { ...you(false).self, birthDate: null };
+    // Saving the same details isn't a change.
+    expect(await updateSelfDetails("demo-alex", base)).toEqual({ ok: true });
+    expect((await getSelfDetailsView("demo-alex"))?.changesLeft).toBe(3);
+
+    for (const listenTime of ["morning", "night", "afternoon"] as const) {
+      expect((await updateSelfDetails("demo-alex", { ...base, listenTime })).ok).toBe(true);
+    }
+    const view = await getSelfDetailsView("demo-alex");
+    expect(view?.changesLeft).toBe(0);
+    expect(view?.self).toMatchObject({ age: 25, sign: "sagittarius", listenTime: "afternoon" });
+    expect((await updateSelfDetails("demo-alex", { ...base, listenTime: "evening" })).ok).toBe(false);
+  });
+
+  it("takes someone out of closest users if their fixed age is under 18", async () => {
+    await createSubmission("demo-alex", you(false));
+    await setClosestOptIn("demo-alex", true);
+    const result = await updateSelfDetails("demo-alex", { ...you(false).self, birthDate: "2010-01-01" });
+    expect(result.ok).toBe(true);
+    const status = await getStatusView("demo-alex");
+    if (status.state !== "searching") throw new Error("expected searching");
+    expect(status.closest).toMatchObject({ allowed: false, on: false });
   });
 
   it("rejects an invalid contact handle", async () => {

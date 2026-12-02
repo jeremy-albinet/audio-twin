@@ -5,7 +5,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { isDemoMode, isSupabaseConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { submissionSchema } from "@/lib/validation";
+import { selfUpdateSchema, submissionSchema } from "@/lib/validation";
 import { DEMO_COOKIE, DEMO_USERS, requireUser, safeNext } from "@/server/auth";
 import * as closest from "@/server/closest";
 import * as service from "@/server/service";
@@ -23,6 +23,22 @@ export async function submitTwinAction(payload: unknown): Promise<ActionResult> 
   }
   try {
     return await service.createSubmission(user.id, parsed.data);
+  } catch (error) {
+    console.error(error);
+    return { ok: false, error: "Something went wrong saving your details. Please try again." };
+  }
+}
+
+export async function updateDetailsAction(payload: unknown): Promise<ActionResult> {
+  const user = await requireUser("/settings", STRICT);
+  const parsed = selfUpdateSchema.safeParse(payload);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Some details are missing." };
+  }
+  try {
+    const result = await service.updateSelfDetails(user.id, parsed.data);
+    if (result.ok) refresh();
+    return result;
   } catch (error) {
     console.error(error);
     return { ok: false, error: "Something went wrong saving your details. Please try again." };

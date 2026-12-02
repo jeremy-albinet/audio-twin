@@ -19,6 +19,8 @@ export const AMBIGUITY_MARGIN = 5;
 /** Editing more twin-card fields than this after OCR turns auto-reveal off. */
 export const MAX_EDITS_FOR_AUTO_REVEAL = 3;
 export const MATCH_EXPIRY_DAYS = 14;
+/** How often someone may change their own details in Settings, so nobody fishes with fake birthdays. */
+export const MAX_SELF_CHANGES = 3;
 
 export const MONTHS = [
   "January",

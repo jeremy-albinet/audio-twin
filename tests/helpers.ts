@@ -72,6 +72,7 @@ export function submission(
     status: "searching",
     contactNote: null,
     closestOptIn: false,
+    selfChanges: 0,
     createdAt: new Date(2026, 11, 1).toISOString(),
     ...overrides,
   };
