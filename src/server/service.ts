@@ -5,8 +5,10 @@ import {
   APP_NAME,
   MATCH_EXPIRY_DAYS,
   MAX_EDITS_FOR_AUTO_REVEAL,
+  MAX_SELF_CHANGES,
   WRAPPED_REFERENCE_DATE,
 } from "@/lib/constants";
+import { CLOSEST_MIN_AGE } from "@/lib/closest";
 import { contactDisplay, contactUrl, normalizeHandle, PLATFORMS, type Contact } from "@/lib/contacts";
 import {
   buildChecks,
@@ -23,11 +25,12 @@ import type {
   Match,
   MatchKind,
   MatchStatus,
+  SelfDetails,
   Submission,
   SubmissionStatus,
   TwinCard,
 } from "@/lib/types";
-import type { SubmissionInput } from "@/lib/validation";
+import type { SelfUpdateInput, SubmissionInput } from "@/lib/validation";
 import { ageAt, parseBirthDate } from "@/lib/zodiac";
 import { getClosestSummary, type ClosestSummary } from "./closest";
 import { getRepo } from "./repo";
@@ -85,6 +88,75 @@ export async function createSubmission(userId: string, input: SubmissionInput): 
   });
 
   await runMatching(submission.id);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- your details
+
+export interface SelfDetailsView {
+  self: SelfDetails;
+  changesLeft: number;
+}
+
+export async function getSelfDetailsView(userId: string): Promise<SelfDetailsView | null> {
+  const mine = await getRepo().getSubmissionByUser(userId);
+  if (!mine) return null;
+  // The database keeps the city without its region; the dataset has it.
+  const city = getCityById(mine.self.city.id) ?? mine.self.city;
+  return { self: { ...mine.self, city }, changesLeft: Math.max(0, MAX_SELF_CHANGES - mine.selfChanges) };
+}
+
+/**
+ * Settings: fix your own details (a wrong birthday means your twin's card never
+ * fits you). The twin card stays: it's what Spotify said. A few changes only,
+ * so nobody cycles through birthdays to fish for other people's cards.
+ */
+export async function updateSelfDetails(userId: string, input: SelfUpdateInput): Promise<Result> {
+  const repo = getRepo();
+  const mine = await repo.getSubmissionByUser(userId);
+  if (!mine) return { ok: false, error: "Add your twin card first." };
+  const city = getCityById(input.cityId);
+  if (!city) return { ok: false, error: "Please pick your city from the suggestions." };
+
+  let age = mine.self.age;
+  if (input.birthDate) {
+    const birth = parseBirthDate(input.birthDate);
+    if (!birth) return { ok: false, error: "That birthday doesn't look right." };
+    age = ageAt(birth, WRAPPED_REFERENCE_DATE);
+    if (age < 13 || age > 99) return { ok: false, error: "You need to be at least 13 to use this app." };
+  }
+  const self: SelfDetails = {
+    age,
+    sign: input.sign,
+    city,
+    joinYear: input.joinYear,
+    joinMonth: input.joinMonth,
+    listenTime: input.listenTime,
+  };
+  const before = mine.self;
+  const unchanged =
+    self.age === before.age &&
+    self.sign === before.sign &&
+    self.city.id === before.city.id &&
+    self.joinYear === before.joinYear &&
+    self.joinMonth === before.joinMonth &&
+    self.listenTime === before.listenTime;
+  if (unchanged) return { ok: true };
+  if (mine.selfChanges >= MAX_SELF_CHANGES) {
+    return {
+      ok: false,
+      error: `You've already changed your details ${MAX_SELF_CHANGES} times. To change them again, delete your data below and start over.`,
+    };
+  }
+
+  await repo.updateSelf(mine.id, self, mine.selfChanges + 1);
+  // Closest users are for adults only.
+  if (mine.closestOptIn && age < CLOSEST_MIN_AGE) {
+    await repo.setClosestOptIn(mine.id, false);
+    await repo.deleteClosestPicksFor(mine.id);
+  }
+  // Look for the twin again straight away. A match you already have stays as it is.
+  if (mine.status === "searching") await runMatching(mine.id);
   return { ok: true };
 }
 

@@ -80,6 +80,7 @@ function toSubmission(row: Row): Submission {
     status: row.status as Submission["status"],
     contactNote: s(row.contact_note),
     closestOptIn: Boolean(row.closest_opt_in),
+    selfChanges: Number(row.self_changes ?? 0),
     createdAt: String(row.created_at),
   };
 }
@@ -172,6 +173,24 @@ export const supabaseRepo: Repo = {
 
   async setSubmissionStatus(id, status) {
     check(await db().from("submissions").update({ status, updated_at: new Date().toISOString() }).eq("id", id));
+  },
+
+  async updateSelf(id, self, selfChanges) {
+    check(
+      await db()
+        .from("submissions")
+        .update({
+          self_age: self.age,
+          self_sign: self.sign,
+          ...cityTo(self.city, "self"),
+          self_join_year: self.joinYear,
+          self_join_month: self.joinMonth,
+          self_listen_time: self.listenTime,
+          self_changes: selfChanges,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", id),
+    );
   },
 
   async transitionSubmission(id, from, to) {

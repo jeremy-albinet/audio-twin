@@ -1,7 +1,15 @@
 import type { Contact } from "@/lib/contacts";
-import type { ClosestMatch, ClosestMatchStatus, Match, MatchStatus, Submission, SubmissionStatus } from "@/lib/types";
+import type {
+  ClosestMatch,
+  ClosestMatchStatus,
+  Match,
+  MatchStatus,
+  SelfDetails,
+  Submission,
+  SubmissionStatus,
+} from "@/lib/types";
 
-export type NewSubmission = Omit<Submission, "id" | "createdAt" | "status" | "closestOptIn"> & { ocrRaw: unknown };
+export type NewSubmission = Omit<Submission, "id" | "createdAt" | "status" | "closestOptIn" | "selfChanges"> & { ocrRaw: unknown };
 export type NewMatch = Omit<Match, "id" | "createdAt">;
 export type NewClosestMatch = Omit<ClosestMatch, "id" | "createdAt" | "status">;
 export type MatchPatch = Partial<{ status: MatchStatus; aAccepted: boolean; bAccepted: boolean }>;
@@ -17,6 +25,8 @@ export interface Repo {
   getSubmissions(ids: string[]): Promise<Submission[]>;
   insertSubmission(input: NewSubmission): Promise<Submission>;
   setSubmissionStatus(id: string, status: SubmissionStatus): Promise<void>;
+  /** Replaces the person's own details and records how many times they've changed them. */
+  updateSelf(id: string, self: SelfDetails, selfChanges: number): Promise<void>;
   /** Atomically moves a submission between statuses. False if it wasn't in `from`. */
   transitionSubmission(id: string, from: SubmissionStatus, to: SubmissionStatus): Promise<boolean>;
   /** Searching submissions whose own details fit the subject's card, or whose card fits the subject. */

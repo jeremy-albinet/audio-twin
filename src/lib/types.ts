@@ -84,6 +84,8 @@ export interface Submission {
   contactNote: string | null;
   /** Turned on "Match closest user": listed for others whose card they come close to. */
   closestOptIn: boolean;
+  /** How many times they changed their own details in Settings. */
+  selfChanges: number;
   createdAt: string;
 }
 

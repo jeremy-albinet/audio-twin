@@ -63,3 +63,19 @@ export const submissionSchema = z
   });
 
 export type SubmissionInput = z.infer<typeof submissionSchema>;
+
+/** Settings: fixing your own details. No birthday keeps the age you have. */
+export const selfUpdateSchema = z
+  .object({
+    birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+    sign: z.enum(SIGNS),
+    cityId: z.number().int().positive(),
+    joinYear: year.nullable(),
+    joinMonth: month.nullable(),
+    listenTime: z.enum(LISTEN_TIMES).nullable(),
+  })
+  .refine((v) => (v.joinYear === null) === (v.joinMonth === null), {
+    message: "Pick both the month and the year you joined, or choose Not sure.",
+  });
+
+export type SelfUpdateInput = z.infer<typeof selfUpdateSchema>;
